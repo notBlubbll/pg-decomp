@@ -135,9 +135,14 @@ written near the end of the object; they are not stored in the file.
 ## Landmarks and structures
 
 Structures are placed by the pattern system described in
-[`combat.md`](combat.md), not by the terrain pass. The world-type function
-selects a campsite, cellar or labyrinth world; whether any of them stamps
-blocks into an overworld chunk was not established.
+[`combat.md`](combat.md), not by the terrain pass.
+
+An earlier analysis attributed `0x476780` to a campsite/cellar/labyrinth
+world-type selector. That attribution now looks wrong: `0x476780` is
+`MainQuest`'s `vtable +0x28`, a 7468-byte ten-stage quest state machine that
+spawns and removes the named structures `campsite`, `stranger`, `raz`,
+`stonestruc`, `town` and `itemring1`. Those are quest-set stage objects, not a
+terrain world type. The world-type question is being re-checked separately.
 
 ## Still open
 

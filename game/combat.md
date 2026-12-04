@@ -119,19 +119,47 @@ The rest is generic bookkeeping: a reward percent clamped to 1..100, four
 completion bit at `world+0x4D0 + (id>>5)*4` and `world+0x8D0 + id*4`. The
 name gate is `0x47A800`, matching at most 16 bytes at quest `+0x60`.
 
-Six quest subclass vtables exist — `BossQuest`, `CreaturePatternQuest`,
-`DroppedItemsQuest`, `MainQuest`, `PatternQuest`, `RockThrowQuest`. Their
-`vtable +0x28` bodies were not read, so **the per-class completion rules are
-still unknown.**
+**Who emits `0xB7`.** Exactly one call site exists, in the server dump,
+through owner vtable slot `+0x164` inside `0x4014C0`. That function requires
+`*(char*)(entry+0x21) != 0`, snapshots `*(char*)(entry+0x22)`, nulls the entry
+and hands the byte to owner vtable `+0xD0` as a bool.
 
-**Who emits `0xB7`.** Exactly one call site exists, at line 572 of the server
-dump, through owner vtable slot `+0x164` inside `0x4014C0`. That function
-requires `*(char*)(entry+0x21) != 0`, snapshots `*(char*)(entry+0x22)`, nulls
-the entry and hands the byte to owner vtable `+0xD0` as a bool.
+### The six quest classes
+
+Each overrides `vtable +0x28`. All of them take an event object with a virtual
+type query and run their progress counters through the quest's own
+`vtable +0x1C`.
+
+| Class | Vtable | `+0x28` | Size | Rule |
+|---|---|---|---|---|
+| `BossQuest` | `0x526408` | `0x40FE80` | 2859 | mode-keyed boss-fight state machine on events 2 and 4: matches the boss entity id at `this+0x14`, spawns arena props, tracks `this+0x2C` against the `+0x1C(0)` count, keeps a done flag at `this+0xC5`; on completion writes `*param_4 = 1` and clears `0xC5` |
+| `CreaturePatternQuest` | `0x526894` | `0x4475F0` | 516 | on event type 1 compares required count `this+0x2D` against `+0x1C(1)` and sets `*param_3 = 1` when reached; otherwise scans the 56-entry 7-byte event log for markers `0x97` and `0x98` |
+| `DroppedItemsQuest` | `0x526EB4` | `0x456410` | 539 | on event type 0 completes when `this+0x28 == 0` or the done flag `this+0xA9` is set; until then mirrors a dropped item's position at `this+0x7C/+0x80` until it is collected |
+| `MainQuest` | `0x52726C` | `0x476780` | 7468 | ten-stage state machine on the stage byte `this+0x24`; spawns and removes named NPCs and structures (`campsite`, `stranger`, `raz`, `stonestruc`, `town`, `itemring1`), with distance gates of 1024.0, 144.0 and 36.0 squared |
+| `PatternQuest` | `0x527414` | `0x479340` | 5 | **trivial: `return 0;`** — no rule of its own, an always-not-complete stub |
+| `RockThrowQuest` | `0x52A8E4` | `0x4BE040` | 1630 | counts hits on event type 8: requires mode `this+0x24 == 2` and projectile type `0x2C`, matches against the id list at `this+0xA8`, clamps the hit counter `this+0xB4` to the `+0x1C(1)` required count, and completes on the check event when armed |
+
+The base `Quest` vtable is at `0x527688`, and its `+0x28` slot is the shared
+base the six override. `PatternQuest` being a 5-byte `return 0` means its
+progress is driven entirely by the base machinery, not by its own rule.
 
 The 45-byte records in the player save are a candidate quest-flag store, but
 nothing labels them that way — see [`saves.md`](saves.md) for why the
 `0x199` theory is now disfavoured.
+
+## Attribute names
+
+The four candidate functions that might name an attribute slot were all read,
+and **none of them maps a slot index to a name string**:
+
+- `0x46B790` is a *name builder*: `sprintf("%s_%c%u", base, twoLetterTable[param_2], param_3 % n + 1)`. It builds generated names, it does not look a slot up.
+- `0x46B5A0` is pure integer scaling off fields at `+0x28`..`+0x34`. No strings.
+- `0x46B600` does a hash lookup into a name table at `unaff_EDI+8` and formats `"%d %s"` or `"%d%% %s"`. Generic, not tied to the 256-slot table.
+- `0x485B20` maps a packed type byte to one of eleven per-type record tables and returns a record pointer. Indexed data, not a name.
+
+So the 256 attribute slots are unnamed in this binary, full stop. The naming,
+if a replacement server needs it, has to come from `strings.xml` or from the
+client.
 
 ## `0xA1`
 
