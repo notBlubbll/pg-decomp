@@ -207,7 +207,7 @@ The server's own reliable path is the dispatch vtable slot `+0x04`
 (`0x49F3A0`), which tracks the client's sequence in a 64-entry window and
 silently drops a reliable packet whose retry counter has reached its limit.
 
-The client's outgoing packet `0x03` (6 bytes) has **not** been found. No client
-function writes an immediate ID 3 into a reliable or `sendto` buffer; the
-candidate `0x526DC0` line 215841 is a 6-byte keepalive frame in the connected
-branch, not the server dispatcher's case `0x03`.
+The client's outgoing packet `0x03` (6 bytes) **has** been found: it is the
+`CONCAT31(uVar2,3)` frame in the connection tick `0x526DC0`, sent raw with
+`sendto` at line 215851. See [`../protocol/packets.md`](../protocol/packets.md)
+for the layout.

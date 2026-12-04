@@ -47,9 +47,10 @@ yaw = (angle & 0xFFF)
 ## Client state (client to server)
 
 | ID | Size | Name | Layout |
+| ID | Size | Name | Layout |
 |---|---|---|---|
-| `0x03` | 6 | PlayerState3 | `[03][seq][4 bytes]` |
-| `0x04` | 7 | InputUpdate | `[04][3 bytes][u16][u8]` |
+| `0x03` | 6 | PlayerState3 | `[03][key:u8][flags:u8][valA:u8][valB:u8][packed:u8]` |
+| `0x04` | 7 | InputUpdate | `[04][key:u8][flags:u8][valA:u8][valB:u8][packed:u8][extra:u8]` |
 | `0x8E` | 24 | PlayerAction | action value; the server stores a derived byte at the player |
 | `0x8F` | 20 | PlayerAction with target | the server reads only bytes 14 to 17 as two small bit fields |
 | `0x97` | 4 | PlayerJoin | only the packet ID is used by the server |
@@ -57,7 +58,23 @@ yaw = (angle & 0xFFF)
 | `0xA0` | 16 | BlockPlace | `[A0][3 bytes][coords:u32][dist:u32][coords:u16][flags:u8]` |
 | `0xBC` | 16 | Movement | `[BC][3 bytes][X:i32][Z:i32][extra:u16]` |
 
-The `0x03` heartbeat starts only after world sync begins, about once a second.
+`0x03` and `0x04` are the raw per-key input-state updates, not heartbeats. The
+client builds them inline in the connection tick `0x526DC0` and sends them with
+`sendto`, bypassing the reliable sender. `0x03` is 6 bytes and `0x04` is 7, with
+the same field shape plus one extra byte. Byte 0 is the opcode; byte 1 is a key
+index the server compares against its own base at `dispatch + 0x3430` and masks
+with `0x3F`; byte 2 is a modifier flag byte; bytes 3 and 4 are two clamped
+input values; byte 5 packs their high bits plus one flag.
+
+The server writes them per slot into four parallel arrays at
+`slot*0x150 + 0x5D34`, `+0x5DF4`, `+0x5DB4` and `+0x5E34`, indexed by the key,
+and a fifth byte at `+0x5D74` is generated server-side by `0x4E7730` rather
+than read from the packet. The 7-byte `0x04` variant also rewrites the opcode
+to 4 internally, and the server's handler for both is
+`FUN_0049e0f0`'s `case 3` / `case 4`.
+
+The reliable heartbeat is a different packet: `0x93`, which does go through the
+client's reliable sender `0x52E5F0`.
 
 ## Player actions (client to server)
 

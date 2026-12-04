@@ -95,7 +95,7 @@ analysis and has not been re-checked.
 The client sends two small packets after it receives the first entity data:
 
 1. `0x97`, a 4-byte packet. On the server this is the **player join** handler.
-   It calls `0x49E060`, which spawns the player, and announces
+   It calls `0x49E060`, which spawns the player and announces
    `<name> joined the game`.
 2. `0x9F`, an 8-byte packet carrying a state byte and a state word. The server
    appends it to a list at `dispatch + 0x3414`.
@@ -110,25 +110,85 @@ client: 0x9F
 server: begins sending 0x05 continuously
 ```
 
-The outcome matches the decision tree, but two steps are still not proven:
+**Neither packet sets the channel flags.** That correlation in live traffic is
+not the mechanism:
 
-- `0x97` triggers the spawn, but the join path does not write `+0x43`. The
-  `0x97` handler calls `0x49E060`, which calls `0x4C0D50`, and neither
-  contains a store to `+0x43`. The only demonstrable `+0x43 = 1` write is the
-  monster spawn inside `0x469620`, which sets it on the new monster when the
-  spawn area's own `+0x43` is set.
-- `+0x4E` is set to `1` in exactly one place in the whole dump: the physics
-  tick `0x498920`. Every other store to it clears it. So the `0x9F` handler
-  does not set it directly; the code that reads the queued `0x9F` records and
-  drives the tick to set it has not been found.
+- `player + 0x43` is cleared by the player constructor (`0x48A450` clears the
+  dword at object offset `0x40`, covering bytes `0x40`..`0x43`). The auth
+  completion `0x49DBA0`, the player attach path `0x49F8F0`, the view handler
+  `0x4A4CC0`, the entity spawn sender `0x4A3F50` and the join path
+  `0x49E060` → `0x4C0D50` contain **no store to `+0x43`**.
+- The only reachable `+0x43 = 1` writer is the physics tick `0x498920`,
+  reached from the network tick by
+  `0x4A0310 → player vtable +0xB8 → 0x4ABCF0 → 0x48AEB0 → 0x498920`. It is set
+  in two collision branches, and each also clears `+0x4E` first.
+- The `0x9F` list at `dispatch + 0x3414` does **not** feed either flag. The
+  list is referenced only inside the dispatcher — initialised at line 98024,
+  read and compared at 117333 and 117484 — and there is no reference to
+  `+0x3414` anywhere in `0x4A0310`, `0x4ABCF0`, `0x48AEB0` or `0x498920`. It is
+  a dispatcher-side structure, not a world-sync input.
+
+### The real latch
+
+`+0x4E` is set to `1` at the very end of `0x498920`, and only when all three
+hold:
+
+```
+*(undefined1 *)((int)this + 0x4e) = 0;
+if (((*(char *)((int)this + 0x43) != '\0') && (uStack_478._3_1_ != '\0')) &&
+    ((fStack_498 == *(float *)((int)this + 0x34) &&
+      (fStack_494 == *(float *)((int)this + 0x38) &&
+       (uStack_490 == *(float *)((int)this + 0x3c)))))
+{
+  *(undefined1 *)((int)this + 0x4e) = 1;
+}
+```
+
+Just before the test the tick stores the newly computed position into
+`+0x34/+0x38/+0x3C` and the integrated position into `+0x1C/+0x20/+0x24`. So
+`+0x4E = 1` means **the player has been through the physics tick, an internal
+byte is non-zero, and the recomputed position still equals the current
+position** — that is, the player is standing still. That is why the server
+switches a stationary player onto the cheap 16-byte `0x05` channel and a moving
+one onto the larger `0x06`/`0x07` channels.
+
+`+0x4E` is cleared at four places in the same function, so the latch is fresh
+each tick rather than sticky.
+
+### `0x06` vs `0x07`
+
+The network tick picks `0x06` or `0x07` on `player + 0x25`:
+
+```
+else if (*(char *)((int)piVar17 + 0x4e) == '\0') {
+  if ((char)piVar17[0x25] == '\0') {
+    ... channel 6
+  } else {
+    ... channel 7
+  }
+}
+```
+
+The player constructor clears both bytes at `+0x25`
+(`*(undefined2 *)(param_2 + 0x25) = 0;`). **No Player writer was found that
+sets `+0x25` non-zero**, so in the documented connect-and-play path a moving
+player is always sent on `0x06`, never `0x07`. The two other `+0x25` writes in
+the dump (`0x4AF590` and line 110717) are outside the Player update chain.
 
 Both links are marked unverified until those two writes are found.
 
 ## Rules for a replacement server
 
+Run the physics tick on every connected player before choosing the channel;
+the channel flags are produced by the tick, not by the client's packets.
+
 - Do not send `0x05` until the client has sent `0x9F`. In live traffic the
-  client only sends `0x9F` after it has received `0x06`.
-- Do not send `0x06` until the client has sent `0x97`.
+  client only sends `0x9F` after it has received `0x06`, so honour that order
+  even though `0x9F` is not what sets the flag.
+- Do not send `0x06` until the client has sent `0x97`, for the same reason.
 - Send each player on one channel per tick, following the table above.
 - Advance one sequence counter by one per tick and put it in every sync packet
   sent in that tick.
+- Set `+0x43` from the collision branches, and latch `+0x4E` only when the
+  player is stationary: `+0x43` set, the tick's internal byte non-zero, and
+  the recomputed position equal to the current position.
