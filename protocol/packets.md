@@ -95,7 +95,7 @@ no handler for it, so it is ignored.
 |---|---|---|---|
 | `0x09` | variable | EntityBatchUpdate | `[09][flags][entryBytes:u16][entries]` |
 | `0x80` | 504 max | ChunkData, first fragment | see [chunks.md](chunks.md) |
-| `0x81` | 496 max | ChunkData, continuation | `[81][3 bytes][fragSize:u32][fragment]` |
+| `0x81` | 496 max | ChunkData, continuation | `[81][7 bytes][data]`, no fragment-size field; see [chunks.md](chunks.md) |
 | `0x96` | 310 to 509 | WorldInit | world and region data |
 | `0x9A` | 22 | WorldRegionData | `[9A][3 bytes][index:u8][3 bytes][u32][u32][u32][u16]` |
 | `0xA2` | variable | WorldDataA2 | world and region data |

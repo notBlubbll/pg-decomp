@@ -90,7 +90,7 @@ unused slots have not been examined.
 |---|---|---|
 | `+0x00` | `0x49E0F0` | inbound packet dispatch |
 | `+0x04` | `0x49F3A0` | reliable packet dispatch |
-| `+0x08` | `0x4909F0` | chunk processing |
+| `0x08` | `0x4909F0` | returns 1 and does nothing else |
 | `+0x0C` | `0x47D270` | does nothing |
 
 ## Sending
