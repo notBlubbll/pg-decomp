@@ -75,12 +75,12 @@ The server acts only on the IDs listed here and in the section above. See
 | `0x94` | 8 | PlayerAction94 | not yet decoded |
 | `0x98` | 20 + 2 per point | Blueprint outline | base X, base Z, two 12-bit values, point count, point offsets |
 | `0x99` | 20 | Blueprint place | two 12-bit values from bytes 14 to 16 |
-| `0x9C` | 24 | Block break or place | not yet decoded |
-| `0x9D` | 20 | Block break or place, compact | not yet decoded |
+| `0x9C` | 24 | Block request | `[9C][3 bytes][chunk:8][record:12]` |
+| `0x9D` | 20 | Block request, second form | `[9D][3 bytes][chunk:8][record:8]` |
 | `0xA1` | 6 | Use held item | `[A1][3 bytes][arg:u16]` |
-| `0xA4` | 6 | Equipment change | `[A4][3 bytes][arg:u16]` |
+| `0xA4` | 6 | Equipment or item combination | `[A4][3 bytes][mode:u8]` |
 | `0xA7` | 6 | Set player byte | `[A7][3 bytes][value:u8]` |
-| `0xAB` | 6 | View distance | `[AB][3 bytes][arg:u16]` |
+| `0xAB` | 6 | View distance | `[AB][3 bytes][distance:u8]`, clamped to 6 to 8 |
 | `0xB0` | 20 | Spawn or enter vehicle | base coordinates, two packed bytes at offsets 16 and 17 |
 | `0xB1` | 8 | Move item into container | `[B1][3 bytes][item:u16][slot:u16]` |
 | `0xB8` | 6 | Use item | `[B8][3 bytes][item:u16]` |

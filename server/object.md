@@ -76,7 +76,8 @@ Offsets in the dispatch part of the object are written `dispatch + 0xNN`:
 | `+0x94` | `0x4C47F0` | writes `player + 0x316` (packet `0x8E`) |
 | `+0x110` | `0x4A2A90` | chunk batch builder |
 | `+0x124` | `0x49F8F0` | ban check on connect |
-| `+0x134` | `0x4A3CA0` | sends a `0x9E` block update |
+| `+0x134` | `0x4A3680` | inventory update: sends packet `0x90` |
+| `+0x148` | `0x4A3CA0` | sends a `0x9E` block update for records of type `0x8D` or `0x8F` |
 | `+0x17C` | `0x4A4810` | player left: save, notify others, free slot |
 
 Many other slots hold either `0x44D9E0` or `0x47D270`. `0x47D270` is a 3-byte

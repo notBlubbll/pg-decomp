@@ -59,12 +59,12 @@ does nothing.
 | 12 | `0x49EA12` | `0x97` | 4 | player join: spawns the player | chat "joined the game" |
 | 13 | `0x49EA29` | `0x98` | 20 + 2n | blueprint outline | none |
 | 14 | `0x49EBA2` | `0x99` | 20 | blueprint place | none |
-| 15 | `0x49EC45` | `0x9C` | 24 | block break or place | `0x95` on failure |
-| 16 | `0x49ED85` | `0x9D` | 20 | block break or place, compact form | `0x95` on failure |
+| 15 | `0x49EC45` | `0x9C` | 24 | block hit or break request | `0x90`, or `0x95` on failure |
+| 16 | `0x49ED85` | `0x9D` | 20 | block request, second form | `0x90`, or `0x95` on failure |
 | 17 | `0x49EE3A` | `0x9F` | 8 | queues a state update | none directly |
 | 18 | `0x49EEA8` | `0xA0` | 16 | block placement or destruction | `0x90` |
-| 19 | `0x49EED9` | `0xA1` | 6 | use the held item | `0x9E` |
-| 20 | `0x49EF35` | `0xA4` | 6 | equipment change | `0x9E` |
+| 19 | `0x49EED9` | `0xA1` | 6 | use held item | `0x90` |
+| 20 | `0x49EF35` | `0xA4` | 6 | equipment or item combination | `0x90` |
 | 21 | `0x49EF07` | `0xA7` | 6 | sets the player byte at `player + 0x316` | none |
 | 22 | `0x49EF63` | `0xAB` | 6 | view distance | `0xAC` |
 | 23 | `0x49EF8D` | `0xB0` | 20 | spawn or enter a vehicle entity | see below |
@@ -75,8 +75,8 @@ does nothing.
 | 28 | `0x49F16E` | `0xBD` | 4 | connect probe: calls `0x49F450` | accept or refuse |
 | 29 | `0x49F239` | all others | any | does nothing | none |
 
-Handlers 15, 16, 19, 20 and 22 are still being checked against the code; their
-rows come from an earlier reading.
+All 30 handlers are decoded. behaviour was read from the code; none of it has
+been checked against a running server.
 
 ## Packet layouts
 
@@ -230,6 +230,54 @@ The main network tick reads this list. See
 Calls `0x4C3EE0`, which raycasts from the player's position and either places a
 block, throws an item or uses a tool. It then sends `0x90`.
 
+### `0x9C` and `0x9D`: block requests
+
+Two forms of the same request. Both carry a chunk reference followed by a block
+record, and both are handled by `0x4C54C0`.
+
+| Packet | Size | Chunk reference | Block record |
+|---|---|---|---|
+| `0x9C` | 24 | bytes 4 to 11 | bytes 12 to 23 |
+| `0x9D` | 20 | bytes 4 to 11 | bytes 12 to 19 |
+
+The block record holds a position, a block type, a rotation and a key byte.
+The exact meaning of each bit is described in the source report; the names
+"rotation" and "column" for two of the fields are inferred from how other code
+reads the same record.
+
+On success the server sends an inventory update `0x90`. On failure it sends a
+`0x95` rejection whose reason byte is the last byte of the record.
+
+### `0xA1`: use held item
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 to 5 | 2 | argument passed to the item's use handler |
+
+Calls `0x4C45B0`. The meaning of the argument word is not yet known. On
+success the server sends `0x90`.
+
+### `0xA4`: equipment or item combination
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 | 1 | mode |
+
+Calls `0x4C5150`, which dispatches on the mode to combine or equip items. Only
+some modes have been read. On completion the server sends `0x90`.
+
+### `0xAB`: view distance
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 | 1 | requested view distance |
+
+Calls `0x4A4CC0`. The requested distance is clamped to the range 6 to 8. The
+server then marks which chunks the player can see, rebuilds the chunk batch and
+stores the new distance at `owner + 0xB128 + slot`.
+
+It replies with a 6-byte `0xAC` packet carrying the clamped distance.
+
 ### `0xA7`: set player byte
 
 | Offset | Size | Meaning |
@@ -314,3 +362,4 @@ name and server full, then sends an 8-byte accept or refuse.
 - What actually triggers `0x4A4810`, since the `0x0B` handler does not.
 - What the client puts in the unused bytes of `0x8F`.
 - The meaning of the orientation bits in `0xB0`.
+- The argument word in `0xA1` and the full mode table for `0xA4`.
