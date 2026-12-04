@@ -108,8 +108,8 @@ Only seven functions call `sendto`:
 | `0x4A0310` | 19-byte and variable-length packets |
 
 Game packets with ID `0x80` and above are queued through the reliable sender
-`0x4A6E70`. Exactly how a queued packet reaches the socket is still being
-traced.
+`0x4A6E70`. The function that builds each outbound packet is listed in
+[`outbound.md`](outbound.md).
 
 ## Rejection reply
 

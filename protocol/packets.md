@@ -91,6 +91,9 @@ no handler for it, so it is ignored.
 
 ## World data (server to client)
 
+The server function that builds each of these packets is listed in
+[`../server/outbound.md`](../server/outbound.md).
+
 | ID | Size | Name | Layout |
 |---|---|---|---|
 | `0x09` | variable | EntityBatchUpdate | `[09][flags][entryBytes:u16][entries]` |
