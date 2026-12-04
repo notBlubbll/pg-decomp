@@ -254,8 +254,10 @@ On success the server sends an inventory update `0x90`. On failure it sends a
 |---|---|---|
 | 4 to 5 | 2 | argument passed to the item's use handler |
 
-Calls `0x4C45B0`. The meaning of the argument word is not yet known. On
-success the server sends `0x90`.
+Calls `0x4C45B0`, which takes two arguments. The word at offset 4 is
+**completely unused by the handler**; only the mode byte is forwarded to the
+player's `vtable +0x160`, the held-item getter. On success the server sends
+`0x90`.
 
 ### `0xA4`: equipment or item combination
 

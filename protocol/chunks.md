@@ -83,34 +83,116 @@ the result as records.
 
 ## Records
 
-Each record has a 16-byte header followed by a variable amount of data.
+A chunk batch is a stream of records. Each record has a 16-byte header
+followed by its payload. All integers are little-endian on the wire.
 
-| Offset in record | Size | Use |
+| Offset in record | Size | Field |
 |---|---|---|
-| 0 | 4 | key; the special value `0x7FFFFFFF` selects a different construction path |
-| 4 | 4 | key |
-| 8 | 4 | split into two 16-bit values; one of them gives the length of the record's data |
-| 12 | 4 | length or metadata |
+| 0 | 4 | key: chunk **X**, or `0x7FFFFFFF` for the special record |
+| 4 | 4 | chunk **Z**; for the special record it is `(X << 16) \| Z` |
+| 8 | 2 | tile-entry count (the length of the offset table) |
+| 10 | 2 | tail-entry count |
+| 12 | 4 | payload length in bytes |
+| 16 | payload | the whole tile blob |
 
-The client looks up or creates a chunk object for each record and applies the
-data to it.
+The server builder is `0x4A2A90`, owner vtable slot `+0x110`, called once per
+player from the network tick. It drains a per-player pending list whose
+begin pointer is at `owner + slot*0x10 + 0x8048`, whose end is at
+`owner + slot*0x10 + 0x804C`, and whose entries are 12 bytes:
+`{u32 key, u32 coord, u32 kind}`. Total buffer is `16 * count + payload`.
 
-The finer layout of the data inside a record (an offset table, 6-byte entries,
-a layer formula and a 64 by 64 mask) was described in an earlier analysis but
-has not been confirmed from either binary. Treat it as unverified.
+Kinds:
+
+| Kind | [0..3] | [4..7] | [8..11] | [12..15] | Payload |
+|---|---|---|---|---|---|
+| 0 | X | Z | tile count | tile size | the tile blob |
+| 1 | X | Z | 0 | 0 | none |
+| 2 | X | Z | 0 | size from the chunk `+0xAC` list | the extra blob |
+| 3 | X | Z | 0 | size from `0x42C620` | the extra blob |
+| 4 | X | Z | 1 | 0 | none |
+| 5 | `0x7FFFFFFF` | `(X<<16)\|Z` | tile count | tile size | the tile blob |
+
+### How the client walks the stream
+
+`0x527F60` takes the data, the transmitted length, the uncompressed length and
+the record count. When the two lengths are equal it does not inflate; otherwise
+it inflates and jumps to the same processing path. The record count is **byte 4
+of the `0x80` fragment header**, and each step is `16 + payload length`.
+
+| Condition | Client action |
+|---|---|
+| key `== 0x7FFFFFFF` | mark the chunk, construct a `0x1EA0`-byte object, call chunk vtable `+0x28` |
+| payload non-zero, tile count zero | find or create the chunk in `world+0x3B8`, push the payload onto the chunk `+0xAC` list |
+| payload non-zero, tile count non-zero | construct the full chunk object and insert it into the world |
+| payload zero, tile count 1 | unload the chunk |
+| payload zero, tile count 0 | create an empty chunk |
+
+Chunk lookup buckets by `(x & 7, z & 7)`.
+
+### Tile blob layout
+
+Chunk fields `+0x14` and `+0x24` are the **offset table** and the tile blob.
+The tile blob is a sequence of variable-length entries followed by a tail:
+
+```
+entry size = 6 + 3 * (byte[4] & 0x7F)
+           + 1 if byte[5] & 0x40 and byte[1] & 4
+           + 2 if byte[5] & 0x80
+entry id   = (byte[0] << 4) | (byte[1] >> 4)     // 12-bit block id
+```
+
+`chunk+0x2C` is the tail-entry count, `chunk+0x30` is `tileSize - 6 * count`,
+and the tail is the last `6 * count` bytes of the blob. A tail record is copied
+verbatim, 6 bytes at a time, and its 12-bit id is packed differently:
+`((byte[2] & 0xF0) << 4) | byte[1]`.
+
+### The 64 by 64 grid
+
+Both sides derive a 64×64 grid of block ids from the tile blob. The 12-bit id
+is split across two arrays: the low 8 bits go one byte per cell at
+`chunk+0x110`, and the high 4 bits go one nibble per cell at `chunk+0x1110`.
+Grid 1 is `0x1000` bytes and grid 2 is `0x800` bytes.
+
+**There is no 3D layer model and no Y formula.** The 16 values of `col >> 2` in
+the nibble array are a packing artifact, not a height layer. The only
+height-like quantity is the 12-bit block id itself. The 64-byte array at
+`chunk+0xCD` is a flag array, not a 64×64 mask.
+
+So of the four things the earlier analysis claimed, the offset table and the
+6-byte entries are real, the 64×64 grid is real but is derived rather than
+stored, and the layer formula does not exist.
 
 ## How chunks are chosen
 
 The server decides which chunks to send. When a player's view distance changes,
 the handler for packet `0xAB` marks the chunks that come into view and calls
-the batch builder. No client request for a missing chunk has been found, but
-this has not been proven either way.
+the batch builder.
+
+**The client never requests a chunk.** It is push-only. The client builds its
+chunk objects from the records it is sent, and every other call to its chunk
+lookup is a pure read. The full client-to-server set accepted by the server
+dispatcher is `0x00-0x0B`, `0x7F`, `0x85`, `0x86`, `0x87`, `0x8E`, `0x8F`,
+`0x91-0x94`, `0x97-0x99`, `0x9F-0xA1`, `0xA4`, `0xA7`, `0xAB`, `0xB0`, `0xB1`,
+`0xB8`, `0xB9`, `0xBC`, `0xBD`; none of them is a chunk request. A replacement
+server must push every chunk the client needs.
 
 ## Acks
 
-Both fragments are reliable packets. `0x4909F0`, once thought to advance the
-stream on an ack, is a 5-byte function that only returns 1. How an ack moves the
-stream forward is not yet known.
+Both fragments are reliable packets and both need their own ack. The client
+acks with `0x7F`; the server handler is `0x4A7000`, which walks the reliable
+queue, matches the message's u16 at `+0xC`, and frees the head plus every
+following message whose `+0xE` byte is 1.
+
+**An ack does not advance the chunk stream.** `0x4A2A90` drains the whole
+pending list in one call and clears it, so the batch is sent as a run of
+back-to-back fragments with no per-fragment wait. This settles the earlier
+question: `0x4909F0` is a 5-byte function that only returns 1, and no function
+uses it to advance anything. `0x4A7100`, called from the same ack path, is an
+RTT sampler with an 8-slot ring, not a sender.
+
+A replacement server therefore needs only: queue the chunk in the per-player
+pending list, let the tick call the batch builder, send all fragments, and
+retire fragments when `0x7F` arrives.
 
 ## Save file link
 

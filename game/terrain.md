@@ -99,19 +99,35 @@ names function.
 
 ## Chunk object
 
-A chunk is `0x1E9C` bytes, allocated by `operator new(0x1E9Cu)` and initialised
-by `0x4131B0`. Field map so far:
+## Chunk object
+
+A chunk is `0x1E9C` bytes server-side and `0x1EA0` when the client allocates
+one, and both are initialised by the same code (`0x4131B0` server,
+`0x41A570` client).
 
 | Offset | Field |
 |---|---|
+| `+0x00` | X |
+| `+0x04` | Z |
+| `+0x0C` | `tileSize - 6 * tailCount` |
+| `+0x10` | u16 tile-entry count |
+| `+0x14` | pointer to the u32 offset table |
 | `+0x24` | tile data pointer |
 | `+0x28` | tile size |
-| `+0xCC` | biome-data-present flag |
-| `+0x10` | chunk id |
-| `+0x2C` | word saved in the region file |
+| `+0x2C` | u16 tail-entry count |
+| `+0x110` | derived 64×64 grid, low 8 bits of each block id, `0x1000` bytes |
+| `+0x1110` | derived 64×64 grid, high 4 bits of each block id, `0x800` bytes |
 | `+0x1D7C` | extra blob pointer |
 | `+0x1D80` | extra blob size |
-| `+0x1D84` | extra blob version |
+| `+0x1D84` | extra blob version, stride 24 |
+
+Two earlier entries in this table were wrong: `+0x10` is the tile-entry count,
+not the chunk id, and `+0x2C` is the tail-entry count, not a word saved in the
+region file. The region file stores a chunk id elsewhere in its 21-byte header.
+The derived grids are computed, not stored.
+
+Three 81-byte biome strips and four summary dwords are computed on load and
+written near the end of the object; they are not stored in the file.
 
 Three 81-byte biome strips and four summary dwords are computed on load and
 written near the end of the object; they are not stored in the file.
