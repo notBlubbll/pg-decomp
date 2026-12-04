@@ -131,7 +131,10 @@ player can run them.
 
 ## What is not implemented server-side
 
-- No wandering, pathing or chasing was found for creatures.
+- No creature AI: no wandering, pathing or chasing. Creatures are placed once
+  at a waypoint and then only follow the physics tick, gravity, wall
+  collision, an inert anchor pull and net-commanded moves. See
+  [`entities.md`](entities.md) under "Creature behaviour".
 - No combat state machine beyond the stat bitfield.
 - No crafting table: the `0xA4` combination is a fixed two-slot recipe
   dispatcher, and the blueprint system is a geometry store, not a recipe list.

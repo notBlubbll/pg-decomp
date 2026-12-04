@@ -67,22 +67,26 @@ Monster-specific:
 
 | Offset | Field |
 |---|---|
+| `+0x34`, `+0x38`, `+0x3C` | previous position, three floats; the interpolator blends these with `+0x1C/+0x20/+0x24` |
+| `+0x40` | rounded height, set by the net-move setter |
+| `+0x42` | byte used as a size/mask gate by the net-move setter |
 | `+0x74` | a second vtable (container interface) |
+| `+0x88`, `+0x90` | anchor floats for the static leash pull; unset by the spawn paths inspected |
 | `+0x96` | inline name |
-| `+0xC6` | first of nine flag bytes spaced 7 apart, up to `+0xFE` |
+| `+0xC6` | 7-byte species block, first of a run of flag bytes |
 | `+0x108` | 10 records of 12 bytes |
 | `+0x188` | pointer freed by the destructor |
 
 ## Vtable slots
+
+These are the base `Entity` slots. The `Monster` vtable is 120 slots and is
+mapped in [Creature behaviour](#creature-behaviour) above.
 
 | Slot | Meaning |
 |---|---|
 | `+4` | type id, used in spawn packets |
 | `+0x14` | serializer, called with a mode: 0 full, 1 short, 2 sync |
 | `+0x18` | small flag byte (on a monster, the count of set `+0xC6` bytes) |
-| `+0x5C` | copies the three position floats |
-| `+0xC0`, `+0xC4` | set position |
-| `+0xC8` | set facing |
 
 ## Spawn and despawn
 
@@ -140,14 +144,105 @@ whether that is intentional is unverified.
 contains an `s` or `S` in the first 16 characters the format is
 `%s' %s`, otherwise `%s's %s`.
 
-## Wildlife spawning
+## Creature behaviour
 
-`0x4E94B0` spawns wildlife through the same allocator. A spawn area keeps a
-waypoint count clamped to 6 at `+0x42`. No AI was found: no wandering, no
-pathing, no combat movement. The only server-side creature behaviour is the
-distance bucket at `0x4E7660`, which returns a bucket of 4, 8, `0x10` or
-`0x20` from squared distance, and is skipped when `+0x4E` is set and `+0x95`
-is 6.
+**There is no AI on either side.** No target selection, aggro, chase,
+pathing, wander or heading re-aim exists in the server or the client. What
+exists is a physics tick, a broadcast, and a spawn placement.
+
+### Physics tick `0x498920`
+
+`0x498920` (11409 bytes) takes a delta time and is called from many update
+wrappers. It:
+
+1. Commits the integrated position at `+0x1C`, `+0x20`, `+0x24` — the only
+   place those floats advance between spawn and a net move — and mirrors the
+   previous position into `+0x34`, `+0x38`, `+0x3C` for interpolation.
+2. Reads a static anchor pull (`vtable +0xF4`, `0x494F50`) that points a
+   velocity at `+0x88`/`+0x90` when the creature is more than 0.25 units away
+   of it. No spawn path inspected writes those two floats, so the pull is
+   inert for wildlife.
+3. Adds the move vector (`vtable +0xD4`) **only inside an idle branch that is
+   gated by `vtable +0x100`, which is `return 0`**. So self-directed motion
+   never executes for a monster.
+4. Applies wall collision and friction.
+
+The other motion input is a net-commanded move (`0x4986C0`, `vtable +0xD0`),
+which writes `+0x1C/+0x20/+0x24` directly and is only reachable from a
+movement packet sent by a player or a script — not from creature logic.
+
+Headings (`+0xC8` set, `+0xCC` turn) only re-orient a creature to an
+externally supplied angle. Nothing computes an angle toward a player or a
+marker.
+
+The broadcast (`0x49B5D0`, `vtable +0xF0`) sends a move tick to each nearby
+player using current and previous position. That is replication, not
+behaviour.
+
+### Monster vtable `0x529194`
+
+120 slots. A monster carries a second vtable at `+0x74`
+(`ContainerInterface`), written by the constructor `0x493F80`.
+
+| Slot | Function | Role |
+|---|---|---|
+| `+0x54` | `0x4C7A90` | radius, returns the float at `+0x14` |
+| `+0x58` | `0x4A5FA0` | size, forwards to `+0x54` |
+| `+0x5C` | `0x4C7C90` | getPosition, copies `+0x1C/+0x20/+0x24` |
+| `+0xC0`, `+0xC4` | `0x485F10`, `0x485C0` | raw setPosition |
+| `+0xC8` | `0x494F30` | setHeading |
+| `+0xCC` | `0x498640` | turnHeading, wraps 0..2π |
+| `+0xD0` | `0x4986C0` | net-move setter |
+| `+0xD4` | `0x495260` | move vector from heading, speed 12/24/32 by kind, ×0.125 |
+| `+0xD8` | `0x495190` | vertical offset ±50 by morphology |
+| `+0xDC` | `0x495390` | grid snap |
+| `+0xE4` | `0x4950F0` | canMove |
+| `+0xEC` | `0x4988A0` | interpolator: `cur·t + prev·(1−t)` |
+| `+0xF0` | `0x49B5D0` | spawn/despawn broadcast serializer |
+| `+0xF4` | `0x494F50` | anchor/leash vector toward `+0x88/+0x90` |
+| `+0xF8`, `+0xFC` | `0x495250`, `0x495140` | flag queries |
+| `+0x100` | `0x401C30` | **`return 0`** — the self-motion gate, disabled |
+| `+0x104` | `0x401C40` | neighbour/clearance query |
+
+### Spawning
+
+`0x410A20` is the live-monster allocator. It is refused when
+`*(u16*)(world+0x158A) + 0x40 >= 0x10000`, so the global live cap is about
+`0xFFC0`. The next-id counter is at `world+0x1588`.
+
+Five call sites spawn a monster: allocator, then `vtable +0xC4` setPosition,
+register at `world+0x154`, broadcast. Each is a one-shot placement inside a
+trigger, dialog, quest or timed spawner.
+
+`0x4E94B0` (716 bytes) is the wildlife spawner. It is called once per local
+waypoint and:
+
+- requires the area descriptor, the world, `world+0x4C` non-zero, and a
+  waypoint count within 9 of `*(u16*)(area+0x42)`;
+- rejects a spot when any sampled neighbour is closer than `64^2` in squared
+  distance, or in the `64^2`..`256^2` band when the line-of-sight ray
+  (`vtable +0x104` on the world) is blocked;
+- allocates a `0x18C` monster, sets it at the waypoint, bumps the area counter
+  at `child+0x10`, registers it and broadcasts it.
+
+Position is `(float)(int)X, (float)(groundAt + 3), (float)(int)Z` and the
+heading is random: `rand * 0.00390625 * 2π`, which is one byte of `rand()`
+over a full turn.
+
+The waypoint count at `area+0x42` is clamped to 6 and bounds the number of
+wildlife spots, so this path places at most six monsters per area.
+
+Species are not chosen here. The spawn resource or `CreatureDNA` carries the
+kind; only the shipped names exist (`creaturename2` Arachnid,
+`creaturename12` Worm, `creaturename13` Peek).
+
+### Distance bucket
+
+`0x4E7660` maps squared 3D distance to a relevance bucket:
+`<32^2→1`, `<64^2→2`, `<128^2→4`, `<256^2→8`, `<384^2→0x10`,
+`<512^2→0x20`, at or beyond `512^2` → none. It decides how near a player must
+be before a creature is sent to them. It is not behaviour. The earlier claim
+that the buckets are 4, 8, `0x10` and `0x20` was wrong.
 
 ## Items
 
