@@ -62,8 +62,14 @@ The facing byte is `round((angle / pi) * 128 + 256.5)`, so it covers a full
 turn in 0 to 255 with 180 degrees at 128.
 
 The 64-record block is stored per record as 45 of 48 bytes; the skipped byte is
-reconstructed on load. Nothing in this serializer names it, so it may or may
-not be quest flags.
+reconstructed on load. Nothing in this serializer names it.
+
+An earlier guess that this block holds quest flags is now **disfavoured**.
+Offset `0x199` — the only save offset any quest code touches — has exactly two
+readers in the whole server dump, both inside `0x4C5150`, the `0xA4` item
+combination handler. There it is the seventh byte of a 7-byte item record,
+written straight back unchanged. No quest function reads it. The byte at
+`0x199` in the sample file is an item attribute, not a quest flag.
 
 There is **no health field** in the player save. The ushort at `0xCE1` with
 default `0x1000` is the only value that looks like a pool.

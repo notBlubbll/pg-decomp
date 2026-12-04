@@ -126,8 +126,10 @@ A region file `worlds/<world>/x%dz%d.klw` is read by `0x4F0AE0` and written by
 | payload | starts at offset 40: a region id, a chunk count, then one entry per chunk |
 
 Each chunk entry begins with a 21-byte fixed header. The loader checks the
-payload with `0x478810`; the writer produces it with `0x478750`. The digest
-algorithm was not determined in this pass.
+payload with `0x478810`; the writer produces it with `0x478750`. The 32-byte
+field at offset 8 is the lowercase hex MD5 of the raw payload — those two
+functions are an MD5 producer and checker, not a cipher pair. See
+[`../game/saves.md`](../game/saves.md).
 
 ## Practical notes
 

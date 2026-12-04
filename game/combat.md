@@ -78,26 +78,67 @@ Packet `0xA2` carries it. The stat group is driven by a dirty bitfield:
 | `0xA3` | 6 | `player + 0x31C` | bit 1 |
 | `0xAF` | 8 | `player + 0x328` | bit 2 |
 | `0xA9` | 5 | `player + 0x350` | sent when it differs from a cached copy |
-| `0xB5` | 34 | a full snapshot over 13 fields | — |
+| `0xB5` | 34 | a full snapshot over eight player offsets | — |
 
-The meaning of the `0xB5` groups and of `player + 0x31C`, `+0x328` and
-`+0x350` is not named in the code.
+The `0xB5` snapshot spans `+0x14`, `+0x92`, `+0x93`/`+0x97`, `+0x99`,
+`+0x9E`, `+0xA1`, `+0xA5` and `+0xA7`. An earlier grouping of `+0x8C`,
+`+0x93`, `+0x9A` and `+0xA1` was wrong; the real span is `+0x92` to `+0xA7`.
+
+None of the four stat sources or the eight `0xB5` fields is named by the code.
 
 **Attributes.** `0x482E90` initialises an attribute table with 256 slots of
-52 bytes. Which slot is fire damage, armor or the rest was not mapped.
+52 bytes, and **no slot is named anywhere in the binary**. The five
+`attr*` strings — `attrsuffix`, `attrarmor`, `attrdamage`, `attrto`,
+`attrfiredam` — belong to `0x4865B0`, the item-name formatter, not to the
+table or any accessor, so they must not be read as slot names. The
+`+0x3400` strings (`ston`, `wood`, `soft`, `meta`, `inde`, `fire`) name the
+six material tiers at record offset `+0x0E`, which is a material, not an
+attribute.
 
 **Death and respawn.** The `respawn` command exists in the command
 interpreter. No other respawn mechanic was found.
+
+**Client-side.** The client dump contains **no handler** for `0xA2`, `0xA3`,
+`0xAF`, `0xA9`, `0xB5` or `0xB7`. A search of those IDs plus their
+negated-byte forms found only struct-field offsets and socket code. Either the
+client uses a different ID scheme or those handlers were not exported by the
+decompiler. Client behaviour for the whole stat group is unverified.
 
 ## Quests
 
 Quest data reaches the client as packet `0xB7` (18 bytes) and as world events.
 The command interpreter has `quest <id>`, `cancelquest`, `giveitems` and
-`respawn`, and none of them has an admin check. Per-class completion rules and
-which path emits `0xB7` were not established.
+`respawn`, and none of them has an admin check.
+
+**`0x47A830` is the quest advance function.** It contains **no per-class
+switch**. Everything class-specific is delegated to one virtual call,
+`vtable +0x28` on the quest object, which is the per-class advance predicate.
+The rest is generic bookkeeping: a reward percent clamped to 1..100, four
+7-byte reward records written through the player's `vtable +0xCC`, four
+`0x4AC820` calls, a free of the `+0x1F` slot entries, and the clearing of the
+completion bit at `world+0x4D0 + (id>>5)*4` and `world+0x8D0 + id*4`. The
+name gate is `0x47A800`, matching at most 16 bytes at quest `+0x60`.
+
+Six quest subclass vtables exist — `BossQuest`, `CreaturePatternQuest`,
+`DroppedItemsQuest`, `MainQuest`, `PatternQuest`, `RockThrowQuest`. Their
+`vtable +0x28` bodies were not read, so **the per-class completion rules are
+still unknown.**
+
+**Who emits `0xB7`.** Exactly one call site exists, at line 572 of the server
+dump, through owner vtable slot `+0x164` inside `0x4014C0`. That function
+requires `*(char*)(entry+0x21) != 0`, snapshots `*(char*)(entry+0x22)`, nulls
+the entry and hands the byte to owner vtable `+0xD0` as a bool.
 
 The 45-byte records in the player save are a candidate quest-flag store, but
-nothing labels them that way.
+nothing labels them that way — see [`saves.md`](saves.md) for why the
+`0x199` theory is now disfavoured.
+
+## `0xA1`
+
+The handler `0x4C45B0` takes two arguments. The first word is **completely
+unused**; only the second byte is passed to the player's `vtable +0x160`,
+the held-item getter. So the `0xA1` argument word is dead code in the
+decompiled handler.
 
 ## Console commands
 

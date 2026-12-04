@@ -362,4 +362,7 @@ name and server full, then sends an 8-byte accept or refuse.
 - What actually triggers `0x4A4810`, since the `0x0B` handler does not.
 - What the client puts in the unused bytes of `0x8F`.
 - The meaning of the orientation bits in `0xB0`.
-- The argument word in `0xA1` and the full mode table for `0xA4`.
+
+The argument word of `0xA1` and the mode table of `0xA4` are both settled:
+the `0xA1` word is unused by the handler, and modes 0 to 7 of `0xA4` match the
+published table. See [`../game/combat.md`](../game/combat.md).
