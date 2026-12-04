@@ -58,10 +58,12 @@ See [`login.md`](login.md) for details.
 | Function | Role |
 |---|---|
 | `0x46E9C0` | connect action; does nothing if a connection object already exists |
-| `0x46E380` | disconnect: closes the socket and frees the connection object |
-| `0x529310` | builds the connect packet |
+| `0x46E380` | opens a connection: closes the old socket, allocates the connection object |
+| `0x529310` | builds the 4-byte `0xBD` probe, not the connect packet |
 | `0x524B70` | inbound packet dispatcher |
 | `0x526A40` | ack handler |
+
+The builder of the 42-byte connect packet (`0x00`) has not been found.
 
 ## Packet dispatcher
 
@@ -72,6 +74,13 @@ Inbound packets are handled in `0x524B70`. It uses two tables:
 | ID to index | `0x526B24` | one byte per packet ID, indexed by ID minus 5 |
 | handler jump table | `0x526A7C` | 42 function addresses |
 | unhandled sink | `0x526A55` | default target, does nothing |
+
+The dispatcher drops any datagram whose source address is not the configured
+peer. Before the connection is established it handles packets `0x01`, `0x02`,
+`0x00` and `0x0A`; after that it switches on the packet ID.
+
+The client's inbound transport is described in
+[`network.md`](network.md).
 
 ## See also
 
