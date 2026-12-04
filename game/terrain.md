@@ -117,15 +117,64 @@ and `0x1B` above height `0x851` (2129), and `0x4CF810`, `0x4D39D0` and
 No water flag and no lava block id is written by this pass; both belong to
 `0x4CB930`.
 
-## Block ids
+## Base block selection
 
-Vericall block ids appear at their write sites; the display names come from
-`strings.xml`, which was not tied to those numbers. Ids seen: 0, 1, 2, 6,
-`0x1A`, `0x1B`, `0x1E`, `0x33`, `0x34`. Beach and snow thresholds are applied
-on the detail byte (`< 48` beach, `>= 208` snow).
+The base block id is **not** computed from the density value, the heightmap
+byte or the biome bytes. It is a fixed six-entry table, one byte per material
+layer, set up at the start of `0x4CB930`:
 
-Lava placement was not found. `"lava geyser"` is only a string in the block
-names function.
+| Layer | Block id | Stack slot |
+|---|---|---|
+| 0 | `0x01` | `rbp-0xC6C0` |
+| 1 | `0x06` | `rbp-0xB2B0` |
+| 2 | `0x33` | `rbp-0x9EA0` |
+| 3 | `0x1B` | `rbp-0x8A90` |
+| 4 | `0x34` | `rbp-0x7680` |
+| 5 | `0x1A` | `rbp-0x6270` |
+
+The six bytes are one array with a stride of `0x1410` (5136) bytes, because each
+layer owns a sub-volume of that size whose header carries an occupancy bitmask
+at `+0`, a y-min/y-max pair at `+8` and the block id at `+0xC`. The generator
+walks `local_f3d8` from 0 to `0x7860 = 6 * 0x1410` and reads
+`local_c6c0[iVar10]` for the current layer.
+
+**What actually selects a layer is a flag, not a noise value.** The second
+16-octave field is walked per cell, and wherever its value is above zero the
+layer's flag is set:
+
+```
+if (0.0 < *pfVar15) {
+  *(undefined1 *)((int)&local_2c + iVar10) = 1;
+}
+```
+
+So a cell is filled with layer *k*'s id when material class *k* is positive at
+that position. The id is then read straight from the table. Density, the
+heightmap and the biome bytes decide **geometry** only, and no block-selection
+code exists in any caller of `0x4CB930`.
+
+The id is written by `0x416490(world, cell, id, 0)`, whose record constructor
+stores `param_3` directly, and the sibling `0x416200` multiplies the id by
+`0x34` to reach the block registry — so ids are raw byte handles.
+
+### Secondary writes
+
+All of these are constants or one-threshold tests, never formulas:
+
+| Condition | Id |
+|---|---|
+| surface mesh, split by a depth test (`0x5B < y + something`) | `1` or `2` |
+| pass 1 | `0x1E` |
+| pass 2 | `0` |
+| the cave/mesh second field | `0x1A`, hard-coded |
+| above-sea fill for y in `[local_f414, 0x84D)` | `0` or `1`, with an `0x80` flag byte set when the cell's y is exactly `0x84C` |
+| final sky reset | `0` and `1` |
+
+The vertical bounds used across the generator are `0x84C` and `0x84D`. The
+carve pass only subtracts 32.0 from the density field and does not touch ids.
+
+Layer 3, `0x1B`, is the same block type the decoration pass keys on, which
+confirms the two passes are reading one consistent block registry.
 
 ## Chunk object
 
@@ -176,13 +225,14 @@ terrain world type. The world-type question is being re-checked separately.
 
 ## Still open
 
-- The block id chosen for an ordinary solid cell, which is set inside
-  `0x4CB930` and was never read.
-- Display names for the block ids. Ids seen: 0, 1, 2, 3, 6, 7, 8, `0x1A`,
-  `0x1B`, `0x1E`, `0x2A`, `0x2B`, `0x2E`, `0x30`, `0x31`, `0x33`, `0x34`,
-  `0x35`. Ids and call sites are verified; none was tied to a string.
-- Water. Which code sets the surface water flag was not located.
-- Lava placement, if any.
-- The bodies of `0x4D3C70`, `0x4D1190`, `0x4CF810`, `0x4D39D0` and `0x4D1E10`.
+- Which material class each of the six layers represents, and what the six ids
+  are named in the block registry (the registry is reachable at
+  `id * 0x34` from `DAT_0053937c`; the id-to-name table was not opened).
+- The `0x84C` u16 slots at header offset +14 of sub-volumes 3 and 4 — two bytes
+  past the id byte, so they are probably not ids.
+- The bodies of `0x4D3C70`, `0x4D1190`, `0x4CF810`, `0x4D39D0` and `0x4D1E20`.
+- The per-byte meaning of the three biome strips from `0x4D45C0`.
+- The exact operand roles of the 1-vs-2 surface split.
+- The exact upper bound used by the permutation shuffle.
 - The per-byte meaning of the three biome strips from `0x4D45C0`.
 - The exact upper bound used by the permutation shuffle.
