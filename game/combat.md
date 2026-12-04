@@ -12,7 +12,19 @@ pointer is set.
 **Mask and seed.** The cell is packed as `(x << 16) | (y & 0xFFFF)` and XORed
 with the dword at `pattern + 0x18`. That value seeds an MT19937 in a 2504-byte
 stack buffer (`0x4119D0` is the standard initialisation, not a table lookup).
-What consumes that state was not found.
+The seed dword lives at `esp+0x14` and the 624-word state array at `esp+0x54`;
+the two are distinct slots in one frame, which is why the decompiler aliases
+them to separate local names and the consumer used to look missing.
+
+**What consumes that state: the town-manager name picker `0x4E7140`.**
+`0x4E3DB0` pushes the state pointer and calls `0x4E7140` at `0x4E439D` when the
+cell is the pattern anchor (origin + 4, origin + 4), and `0x4E7140` draws from
+it through `0x4053B0` eight or more times to pick names for the town manager.
+So the seed is consumed, but only on the anchor chunk.
+
+`0x4E7140` is the same local-name function documented in
+[`entities.md`](entities.md): if 2 to 8 names exist it picks a start index with
+`0x4053B0(count-1, seed, 0)` and walks forward modulo count.
 
 **Pattern grid.** The bytes live at `pattern + 0x1C` with a stride of 26, so
 the grid is 42 by 26. A byte below `0x6C` is empty; otherwise it is split into
@@ -35,7 +47,8 @@ cell. Z comes from a helper byte times 6 plus the layer short at
 - a sub-object at `pattern + 0x4D0` gets its vtable slot `+0xC` called;
 - a `PomesorZone` (`0x48` bytes) named from the string table;
 - the cell at `origin+4, origin+4` builds a `TownManager` (`0x248` bytes),
-  which plants a nested `Conversation` at offset 0x10;
+  which plants a nested `Conversation` at offset 0x10. This is the anchor cell,
+  and it is where the seeded MT19937 is consumed — see "Mask and seed" above.
 - a point from `pattern + 0x860` gets an id allocated and a `0x1E9C` object
   built, named `Combination`, plus a `PatternFrame` with word `0x404`.
 
