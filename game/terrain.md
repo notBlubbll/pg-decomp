@@ -84,8 +84,38 @@ density function, not a heightmap extruded into layers.
 - Water is placed where the fill is below a threshold; a flag byte is written
   on surface cells.
 
-The post-pass at `0x4CE670` was called but not read, so the final block choice
-per cell is incomplete.
+The block id chosen for an ordinary solid cell is set inside `0x4CB930` and has
+not been read.
+
+## Decoration pass
+
+`0x4CE670` is **not a block-selection pass**. It is the decoration and feature
+emitter, and it runs after the density fill to stamp plants, snow, ore and ruin
+blocks onto the generated surface.
+
+It seeds an MT19937 from the same cell-XOR idiom as the combination emitter,
+sums nine octaves of noise over a 112-byte per-cell stride, clamps the count to
+at most 40, and then ports random positions. Each position is queried through
+`0x42AE80`, which returns the surface height and the surface block type.
+Decoration only proceeds when **surface height is above `0x84D` (2125)** and the
+surface type is `1`, `2` or `0x1B`, with a second branch on the float at
+`cell+0x24` against `0.75`.
+
+The block setter is `0x4193D0`, and the **block id is the low byte of its
+packed coordinate word**. The ids this pass writes:
+
+| Pass | Shape | Block ids |
+|---|---|---|
+| 1 | 4-neighbour cluster, directions 0 and 2 step X by -1 and 0 and 1 step Z by -1 | `1`, `2`, `3`, `0x2A`, `0x2B` |
+| 2 | single cell | `7`, `8`, `0x2E`, `0x35` |
+| 3 | 5-cell cluster with duplicate rejection | `0x30`, `0x31` |
+
+It also calls `0x4D3C70` when the surface type is `6`, `0x4D1190` for types `2`
+and `0x1B` above height `0x851` (2129), and `0x4CF810`, `0x4D39D0` and
+`0x4D1E10` by a per-cell random value. None of those five bodies has been read.
+
+No water flag and no lava block id is written by this pass; both belong to
+`0x4CB930`.
 
 ## Block ids
 
@@ -146,8 +176,13 @@ terrain world type. The world-type question is being re-checked separately.
 
 ## Still open
 
-- Display names for the block ids.
-- Whether the flag at world Y `0x84C` is water or a generic surface flag.
+- The block id chosen for an ordinary solid cell, which is set inside
+  `0x4CB930` and was never read.
+- Display names for the block ids. Ids seen: 0, 1, 2, 3, 6, 7, 8, `0x1A`,
+  `0x1B`, `0x1E`, `0x2A`, `0x2B`, `0x2E`, `0x30`, `0x31`, `0x33`, `0x34`,
+  `0x35`. Ids and call sites are verified; none was tied to a string.
+- Water. Which code sets the surface water flag was not located.
 - Lava placement, if any.
-- The post-pass `0x4CE670`.
-- The exact upper bound used by the shuffle.
+- The bodies of `0x4D3C70`, `0x4D1190`, `0x4CF810`, `0x4D39D0` and `0x4D1E10`.
+- The per-byte meaning of the three biome strips from `0x4D45C0`.
+- The exact upper bound used by the permutation shuffle.
