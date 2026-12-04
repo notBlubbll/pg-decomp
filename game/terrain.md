@@ -1,0 +1,132 @@
+# Terrain generation
+
+The server generates each chunk on demand into a 9×9 by 17 density field. This
+page was read from the code; none of it has been checked against a running
+server.
+
+## World seed
+
+The dedicated-server constructor `0x44D9F0` builds the seed when the
+configured world folder has no `world.klw`. It calls the CRT `rand` four times
+(`0x501BE0`, which returns 15 bits, `0..0x7FFF`) and packs the low bytes in
+this order:
+
+```
+bits 0-7    = rand4 & 0xFF
+bits 8-15   = rand3 & 0xFF
+bits 16-23  = rand1 & 0xFF
+bits 24-31  = rand2 & 0xFF
+```
+
+The seed is written into `world.klw` big-endian at payload offset `0x28` and
+read back into the same slot. After startup it lives on the world object at
+`+0x144` and is passed once to the terrain constructor `0x4CA880`, which seeds
+an MT19937 from it and discards the generator.
+
+An earlier note that the seed came from `0x44C29C0` is wrong; that function is
+unrelated.
+
+## Noise
+
+`0x4CA880` builds eleven noise objects, all sharing one MT19937:
+
+| Object offset | Octaves | Used as |
+|---|---|---|
+| `+0x00`, `+0x04`, `+0x08` | 16 | 3D density noises |
+| `+0x0C` | 16 | 2D height input of the density function |
+| `+0x10` | 4 | extra surface noise in the chunk generator |
+| `+0x14` | 16 | constructed, not on the heightmap path |
+| `+0x18` | 16 | 2D input of the cave density pass |
+| `+0x1C`, `+0x20`, `+0x24` | 4 | the three heightmap fields |
+| `+0x28` | 4 | 3D noise of the cave density pass |
+
+**MT19937.** `0x4119D0` is standard initialisation: 624 state words, the Knuth
+multiplier `0x6C078965`, and the index compared with `0x270`. The twist at
+`0x405640` uses the constant `0x9908B0DF`. Tempering at `0x4053B0` is the
+standard quartet, and `0x412840` turns a tempered word into a uniform float
+with scale `1/2^32`.
+
+**Perlin.** `0x4A8510` builds one noise object: each octave block is `0x20C`
+bytes and gets three random offsets at `+0x200`, `+0x204` and `+0x208`, an
+identity permutation, then a Fisher-Yates shuffle over indices 0 to 254, with
+the table mirrored so the doubled lookup works.
+
+`0x4A8760` is improved Perlin in 2D, filling 81 floats:
+
+- the hash is the classic doubled permutation `perm[perm[ix] + iy]`, with the
+  low 4 bits selecting the gradient;
+- the gradient set is Perlin's improved 16-bucket, 12-direction set;
+- the fade polynomial is `t³(t(t·6 − 15) + 10)`, not smoothstep;
+- each octave's amplitude halves at the end of the loop, so later octaves are
+  both quieter and lower frequency;
+- output is the sum of the octaves and is not clamped.
+
+`0x4A86C0` is the 3D counterpart, filling 1377 floats (9×9×17). It is not value
+noise.
+
+## Heightmap
+
+`0x4D45C0` fills three 9×9 byte maps from the noise objects at `+0x1C`,
+`+0x20` and `+0x24`, all at the same frequency (`0.06` as a double immediate).
+The value formula is `noise * 64 + 128`, so a byte of 128 is sea level.
+
+The heightmap is a material and surface control, not the mesh. An earlier note
+that sea level was 48 is wrong.
+
+## Density field
+
+`0x4CB930` generates one chunk into a 9×9×17 density field. The geometry is a
+density function, not a heightmap extruded into layers.
+
+- The field is filled from three 16-octave 3D density noises.
+- A cave carve pass subtracts `32` (unconfirmed as an exact value) using its
+  own 2D and 3D noise inputs.
+- Water is placed where the fill is below a threshold; a flag byte is written
+  on surface cells.
+
+The post-pass at `0x4CE670` was called but not read, so the final block choice
+per cell is incomplete.
+
+## Block ids
+
+Vericall block ids appear at their write sites; the display names come from
+`strings.xml`, which was not tied to those numbers. Ids seen: 0, 1, 2, 6,
+`0x1A`, `0x1B`, `0x1E`, `0x33`, `0x34`. Beach and snow thresholds are applied
+on the detail byte (`< 48` beach, `>= 208` snow).
+
+Lava placement was not found. `"lava geyser"` is only a string in the block
+names function.
+
+## Chunk object
+
+A chunk is `0x1E9C` bytes, allocated by `operator new(0x1E9Cu)` and initialised
+by `0x4131B0`. Field map so far:
+
+| Offset | Field |
+|---|---|
+| `+0x24` | tile data pointer |
+| `+0x28` | tile size |
+| `+0xCC` | biome-data-present flag |
+| `+0x10` | chunk id |
+| `+0x2C` | word saved in the region file |
+| `+0x1D7C` | extra blob pointer |
+| `+0x1D80` | extra blob size |
+| `+0x1D84` | extra blob version |
+
+Three 81-byte biome strips and four summary dwords are computed on load and
+written near the end of the object; they are not stored in the file.
+
+## Landmarks and structures
+
+Structures are placed by the pattern system described in
+[`combat.md`](combat.md), not by the terrain pass. The world-type function
+selects a campsite, cellar or labyrinth world; whether any of them stamps
+blocks into an overworld chunk was not established.
+
+## Still open
+
+- Display names for the block ids.
+- Whether the flag at world Y `0x84C` is water or a generic surface flag.
+- Lava placement, if any.
+- The post-pass `0x4CE670`.
+- The exact upper bound used by the shuffle.

@@ -6,9 +6,9 @@ Pangenesis uses two channels:
 2. **UDP** directly to a game server for everything in game.
 
 The game client is pointed at the login host by a string inside the binary.
-The shipped host was `pangenesisgame.com`; the client requests
-`/login/*.php` there. A replacement login service can answer the same routes
-under a different path prefix.
+The shipped client used `pangenesisgame.com`; the server registers with
+`pg-auth.znw-gam.es`. A replacement login service can answer the same routes
+under a different path prefix. The client requests `/login/*.php`.
 
 ## Connection sequence
 

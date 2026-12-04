@@ -43,6 +43,11 @@ For `0x08`, the three position values come from the player object at
 `+0x28`, `+0x2C` and `+0x30`, and the last byte is
 `round(player[0x11] * 255)`.
 
+Note that the creator afterlife `game/entities.md` places the player position
+at `+0x1C`, `+0x20` and `+0x24` and describes `+0x28`..`+0x30` as zeroed
+dwords. Which of the two triples is position and which is the second value
+sent in `0x08` has not been reconciled.
+
 ## Packed yaw word
 
 The 16-bit word at the end of `0x05`, `0x06` and `0x07` is built the same way
