@@ -58,21 +58,33 @@ so a replacement login service must always return at least one address.
 
 ### 3. UDP connect
 
-One 42-byte UDP datagram to the game server:
+One 42-byte UDP datagram to the game server. It is assembled inline in the
+client connection tick `0x526DC0` and sent raw with `sendto` through
+`FUN_00526d70`:
 
 ```
 offset  size  field
 0       1     packet ID 0x00
 1       1     0x00
-2       1     protocol version, low byte  (0x17 = 23)
-3       1     protocol version, high byte (0x00)
-4       16    player name, null padded
-20      4     world seed, u32 LE
-24      18    world name, null padded
+2       2     protocol version LE (0x17 = 23)
+4       16    credential blob, four dwords from conn+0x10F05..0x10F16
+20      20    player name from conn+0x43BC..0x43C0
+40      1     client version byte from conn+0x30E6, clamped to 4..8
+41      1     0x00
 ```
 
-The world seed field must be present. Without it the server sends a short
-16-byte world init and never starts world sync.
+The server's accept handler `0x49F450` reads it the same way: the version word
+at `+2`, the 17-byte blob at `+4`, the 20-byte name at `+0x14` and the
+version byte at `+0x28`.
+
+**An earlier version of this page was wrong.** It placed a 16-byte player name
+at offset 4, a world seed at offset 20 and an 18-byte world name at offset 24.
+The client writes none of those: offset 4 holds the credential blob and offset
+20 holds the 20-byte name, which is what the server compares for duplicates
+and the password.
+
+The credential blob is a string copied into the connection object by the
+constructor `0x5240A0` from the game object, alongside the name.
 
 ### 4. Server reply to a new connection
 

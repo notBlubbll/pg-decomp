@@ -183,18 +183,31 @@ that address was wrong: `0x4A1F20` exists only in the server binary.
 | Server function | Client counterpart |
 |---|---|
 | `0x49C710` receive pump | `0x519B40` receive pump, same 512-byte buffer and length switch |
-| the connect handler `0x49F450` | **no client builder found** for the 42-byte `0x00` packet |
+| the connect handler `0x49F450` | the connection tick `0x526DC0`, which assembles the 42-byte `0x00` packet inline and sends it raw through `0x526D70` |
 | `0x49E0F0` inbound dispatch | `0x524B70` dispatcher; builders found for `0x8F`, `0x97` (`0x524AA0`), `0x9F` (`0x528B50`) and `0xBC` (`0x5292A0`) |
 | `0x4A7000` server ack tracker | `0x526D00` ack builder |
 | `0x4A6E70` server reliable send | `0x52E5F0` client reliable send (same queue-node shape) |
 | `0x49DBA0` auth result (`01 02 ...`) | the dispatcher's pre-connect `0x01` cases |
 
-The client builder of the 42-byte connect packet has not been found, so the
-connect packet is documented from the server's view in
-[`../protocol/overview.md`](../protocol/overview.md). `0x529310`, once thought
-to build it, sends only a 4-byte `0xBD` probe: the ID, an unwritten byte, and
-the sequence number.
+**The connect packet is built inline, not by a builder.** `0x526DC0` writes the
+ID, the version word `0x17`, a 16-byte credential blob read from
+`conn+0x10F05..0x10F16`, the 20-byte player name from `conn+0x43BC..0x43C0`
+and the version byte from `conn+0x30E6`, then calls `0x526D70` with size 42.
+The byte layout is in [`../protocol/overview.md`](../protocol/overview.md).
+`0x529310`, once thought to build it, sends only a 4-byte `0xBD` probe: the
+ID, an unwritten byte, and the sequence number.
+
+The path from HTTP login to that first datagram is `0x46AD30` (the HTTP login
+reply handler) → `0x46BF00` (server list) → `0x46E9C0`/`0x46E310` → `0x46E380`
+→ the connection constructor `0x5240A0` → the tick `0x526DC0`. The
+pre-connect gate is `conn+0x10D1D`, set after the auth POST and cleared on
+accept, with up to 3 retries on a 4000 ms timer.
 
 The server's own reliable path is the dispatch vtable slot `+0x04`
 (`0x49F3A0`), which tracks the client's sequence in a 64-entry window and
 silently drops a reliable packet whose retry counter has reached its limit.
+
+The client's outgoing packet `0x03` (6 bytes) has **not** been found. No client
+function writes an immediate ID 3 into a reliable or `sendto` buffer; the
+candidate `0x526DC0` line 215841 is a 6-byte keepalive frame in the connected
+branch, not the server dispatcher's case `0x03`.
