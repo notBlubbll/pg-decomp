@@ -1,54 +1,87 @@
 # World sync stream
 
 After a player has joined, the server sends a steady stream of small
-unreliable packets describing nearby players and entities. There are four
-channels, `0x05` to `0x08`, each with its own one-byte sequence number.
+unreliable packets describing nearby players. There are four channels,
+`0x05` to `0x08`.
 
 ## Where they are sent
 
-All four are built and sent from the main network tick, `0x4A0310`, in a loop
-that visits every player slot.
+All four are built and sent from the main network tick, `0x4A0310`. The tick
+loops over the 64 player slots and sends with `sendto`. A slot receives the
+stream only if it is connected, has a player object and has a valid peer
+address. There is no separate timer: every run of the tick processes the loop.
 
-## When each channel is sent
+## Which channel a player gets
 
-| Channel | Condition on the player object |
+The channels are one decision tree, tested in this order for each player:
+
+| Condition on the player object | Channel |
 |---|---|
-| `0x06` | `player + 0x43` is set, `player + 0x4E` is clear and `player + 0x25` is clear |
-| `0x05` | `player + 0x4E` is set |
-| `0x07`, `0x08` | not yet traced |
+| `player + 0x43` is clear | `0x08` |
+| `player + 0x43` is set, `player + 0x4E` is clear, `player + 0x25` is clear | `0x06` |
+| `player + 0x43` is set, `player + 0x4E` is clear, `player + 0x25` is set | `0x07` |
+| `player + 0x4E` is set | `0x05` |
 
-The three state bytes therefore select the channel:
-
-- A player in the "loaded but not yet fully in world" state is sent with
-  `0x06`.
-- Once `player + 0x4E` is set, the same player is sent with `0x05` instead.
+So each player is sent on exactly one channel per tick, and moves from `0x08`
+to `0x06` or `0x07` to `0x05` as its state bytes change.
 
 ## Packet layouts
+
+Every channel begins with the channel ID and one sequence byte. The sizes are
+confirmed from the code. The meaning of the payload fields is taken from an
+earlier analysis of the client and is not confirmed by the server code, which
+only shows which player fields are copied.
 
 | Channel | Size | Layout |
 |---|---|---|
 | `0x05` | 16 | `[05][seq][posX:f32][posZ:f32][yaw:u16]` |
 | `0x06` | 24 | `[06][seq][posX:f32][posZ:f32][camX:f32][camZ:f32][yaw:u16]` |
-| `0x07` | 24 | same shape as `0x06` |
+| `0x07` | 24 | same shape as `0x06`, built with a different 4-byte value |
 | `0x08` | 32 | `[08][seq][posX:f32][posY:f32][posZ:f32][camX:f32][camY:f32][camZ:f32][flags][light]` |
 
-These layouts come from an earlier analysis of the batch builder `0x4AF920`
-and have not yet been re-checked against the Ghidra output.
+For `0x08`, the three position values come from the player object at
+`+0x28`, `+0x2C` and `+0x30`, and the last byte is
+`round(player[0x11] * 255)`.
 
-`yaw` packs the facing angle with flag bits:
+## Packed yaw word
+
+The 16-bit word at the end of `0x05`, `0x06` and `0x07` is built the same way
+in each:
 
 ```
-yaw = (angle & 0xFFF)
-    | 0x1000 if flag147
-    | 0x2000 if flag66
-    | 0x4000 or 0x8000 for state
+word = (player[0x10] & 0x0FFF)
+     | 0x1000 if player + 0x93 is set
+     | 0x2000 if player + 0x42 is set
+     | 0x4000 or 0x8000 for per-slot state 1 or 2
 ```
+
+Bits 14 and 15 hold a two-bit state. The low 12 bits are believed to be the
+facing angle; that comes from the earlier client analysis.
 
 ## Sequence byte
 
-Byte 1 of each packet is a per-connection sequence number that advances by one
-per packet on that channel. The client drops a packet whose sequence number is
-more than 128 behind the last one it accepted.
+The sequence byte is **one server-wide counter** at `owner + 0x2219`, not one
+per channel or per player.
+
+- It starts at 0 when the stored value is `0xFF`.
+- Otherwise each tick stores the old value and sets the counter to old + 1.
+- It wraps from `0xFF` to 0.
+
+So every sync packet sent in the same tick carries the same sequence byte, and
+the byte advances by one per tick. The client's rule for accepting a sequence
+value (drop if it is more than 128 behind) comes from an earlier client
+analysis and has not been re-checked.
+
+## State bytes on the player object
+
+| Offset | Role |
+|---|---|
+| `+0x10`, `+0x11` | source of the yaw word and of the `0x08` light byte |
+| `+0x25` | selects `0x06` or `0x07` |
+| `+0x28`, `+0x2C`, `+0x30` | position values sent in `0x08` |
+| `+0x42`, `+0x93` | two flag bits in the yaw word |
+| `+0x43` | clear: the player is sent on `0x08` |
+| `+0x4E` | set: the player is sent on `0x05` |
 
 ## What starts the stream
 
@@ -70,33 +103,21 @@ client: 0x9F
 server: begins sending 0x05 continuously
 ```
 
-The match with the conditions above is clear in its outcome but not yet proven
-step by step:
+The outcome matches the decision tree, but two steps are not yet proven:
 
-- `0x97` triggers the spawn. The spawn must succeed before the `0x06` branch
-  can run, because that branch needs `player + 0x43` to be set. The code that
-  sets `player + 0x43` during the spawn has not been located.
+- `0x97` triggers the spawn. The `0x06` branch needs `player + 0x43` to be set,
+  and the code that sets it during the spawn has not been located.
 - The main network tick reads the list filled by `0x9F`. The `0x05` branch
-  needs `player + 0x4E` to be set. The code that sets `player + 0x4E` from a
-  queued `0x9F` record has not been located.
+  needs `player + 0x4E` to be set, and the code that sets it from a queued
+  `0x9F` record has not been located.
 
 Both links are marked unverified until those two writes are found.
-
-## State bytes on the player object
-
-| Offset | Role |
-|---|---|
-| `+0x25` | must be clear for the `0x06` branch |
-| `+0x43` | set: the player is active in the world |
-| `+0x4E` | set: the player is fully in world; switches `0x06` to `0x05` |
-| `+0x74`, `+0x78` | last position given by a `0xBC` movement update |
 
 ## Rules for a replacement server
 
 - Do not send `0x05` until the client has sent `0x9F`. In live traffic the
   client only sends `0x9F` after it has received `0x06`.
 - Do not send `0x06` until the client has sent `0x97`.
-- Keep one sequence counter per channel per player and advance it by one for
-  each packet.
-- Advance the counter only when a packet is actually sent. A gap larger than
-  the client's window makes later packets look stale.
+- Send each player on one channel per tick, following the table above.
+- Advance one sequence counter by one per tick and put it in every sync packet
+  sent in that tick.
