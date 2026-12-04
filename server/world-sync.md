@@ -43,10 +43,12 @@ For `0x08`, the three position values come from the player object at
 `+0x28`, `+0x2C` and `+0x30`, and the last byte is
 `round(player[0x11] * 255)`.
 
-Note that the creator afterlife `game/entities.md` places the player position
-at `+0x1C`, `+0x20` and `+0x24` and describes `+0x28`..`+0x30` as zeroed
-dwords. Which of the two triples is position and which is the second value
-sent in `0x08` has not been reconciled.
+**This is the correct triple.** `game/entities.md` used to claim
+`+0x28`..`+0x30` were zeroed. They are not: the spawn-area director writes a
+random walk step into them, and the monster spawn path copies a vector from
+`0x498470` into them. `+0x1C/+0x20/+0x24` is the other triple, committed by the
+physics tick `0x498920` and read by `vtable +0x5C` getPosition. See
+[`../game/entities.md`](../game/entities.md) under "Creature behaviour".
 
 ## Packed yaw word
 
@@ -108,13 +110,17 @@ client: 0x9F
 server: begins sending 0x05 continuously
 ```
 
-The outcome matches the decision tree, but two steps are not yet proven:
+The outcome matches the decision tree, but two steps are still not proven:
 
-- `0x97` triggers the spawn. The `0x06` branch needs `player + 0x43` to be set,
-  and the code that sets it during the spawn has not been located.
-- The main network tick reads the list filled by `0x9F`. The `0x05` branch
-  needs `player + 0x4E` to be set, and the code that sets it from a queued
-  `0x9F` record has not been located.
+- `0x97` triggers the spawn, but the join path does not write `+0x43`. The
+  `0x97` handler calls `0x49E060`, which calls `0x4C0D50`, and neither
+  contains a store to `+0x43`. The only demonstrable `+0x43 = 1` write is the
+  monster spawn inside `0x469620`, which sets it on the new monster when the
+  spawn area's own `+0x43` is set.
+- `+0x4E` is set to `1` in exactly one place in the whole dump: the physics
+  tick `0x498920`. Every other store to it clears it. So the `0x9F` handler
+  does not set it directly; the code that reads the queued `0x9F` records and
+  drives the tick to set it has not been found.
 
 Both links are marked unverified until those two writes are found.
 

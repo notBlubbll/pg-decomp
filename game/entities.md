@@ -44,8 +44,9 @@ the byte at `+7`.
 | `+0x10` | float, default `0.85` |
 | `+0x14` | float, default `3.9` |
 | `+0x16` | `u16`, default `0xFF` |
-| `+0x1C`, `+0x20`, `+0x24` | **position**, three floats |
-| `+0x28`, `+0x2C`, `+0x30` | zeroed, *not* the position |
+| `+0x1C`, `+0x20`, `+0x24` | **position**, three floats; committed by the physics tick, read by `vtable +0x5C` getPosition |
+| `+0x28`, `+0x2C`, `+0x30` | a second position triple, stepped by the spawn-area random walk and copied verbatim into world-sync channel `0x08` |
+| `+0x34`, `+0x38`, `+0x3C` | previous position, three floats; the interpolator blends these with `+0x1C/+0x20/+0x24` |
 | `+0x42` | byte; on a player, movement is rejected unless it is 0 |
 | `+0x43` | byte; movement requires it non-zero |
 | `+0x4E` | byte; non-zero forces the interest bucket to a flat value |
@@ -146,9 +147,12 @@ contains an `s` or `S` in the first 16 characters the format is
 
 ## Creature behaviour
 
-**There is no AI on either side.** No target selection, aggro, chase,
-pathing, wander or heading re-aim exists in the server or the client. What
-exists is a physics tick, a broadcast, and a spawn placement.
+**There is no AI on the monster itself.** No target selection, aggro, chase,
+pathing, wander or heading re-aim exists for the `Monster` on either side. What
+exists for a monster is a physics tick, a broadcast, and a spawn placement.
+
+**The spawn area does have a director** with a three-state machine and a random
+walk — see "The spawn-area director `0x469620`" at the end of this section.
 
 ### Physics tick `0x498920`
 
@@ -178,6 +182,23 @@ marker.
 The broadcast (`0x49B5D0`, `vtable +0xF0`) sends a move tick to each nearby
 player using current and previous position. That is replication, not
 behaviour.
+
+### The spawn-area director `0x469620`
+
+This is the one creature-side function with a state machine, and it sits on the
+`WildlifeSpawnArea`, not on the `Monster` — which is why the Monster vtable
+sweep found no AI. It is called with a delta time and switches on the byte at
+`this+0x58`:
+
+| State | Timer | Behaviour |
+|---|---|---|
+| `0` to `2` | `+0x54` steps by `0x32` up to 60000 | draws a random heading `(rand() % 360) * π / 180`, builds a direction, scales it by `5.0`, steps `+0x28/+0x2C/+0x30`, clears `+0x4E`, then calls `0x498470` |
+| `3` | up to 2000 | loops the 64 slots, reads each player's position and heading via world vtable `+0x5C`, computes squared 3D distance, and when it is at most `256.0` runs a line-of-sight ray at world vtable `+0x104`; if blocked, calls `0x469C10` |
+| `4` | up to 60000 | allocates a monster, copies the position and `+0x28/+0x2C/+0x30` into it, sets its `+0x43`, registers it at world vtable `+0x154`, broadcasts it, increments the state byte |
+
+So the server **does** have creature logic — a three-state spawn-area director
+with a random walk and a player-proximity line-of-sight query. The monster
+itself still has no behaviour beyond physics, collision and net-commanded moves.
 
 ### Monster vtable `0x529194`
 
