@@ -49,39 +49,45 @@ yaw = (angle & 0xFFF)
 | ID | Size | Name | Layout |
 |---|---|---|---|
 | `0x03` | 6 | PlayerState3 | `[03][seq][4 bytes]` |
-| `0x04` | 7 | PlayerState4 | `[04][3 bytes][u16][u8]` |
-| `0x8E` | 24 | MoveAnim | movement plus animation bits |
-| `0x8F` | 20 | PlayerPosition | `[8F][seq:u32][x:u32][y:u32][z:u32][yaw:u32]` |
-| `0x97` | 4 | SmallStateUpdate | `[97][61][00][00]` |
-| `0x9F` | 8 | PlayerState9F | `[9F][00][01][00][01][FA][8A][08]` |
-| `0xA0` | 16 | PlayerStateA0 | player state |
-| `0xBC` | 16 | PlayerData | `[BC][seq][slot][hp:i32][maxHp:i32][u32]` |
+| `0x04` | 7 | InputUpdate | `[04][3 bytes][u16][u8]` |
+| `0x8E` | 24 | PlayerAction | action value; the server stores a derived byte at the player |
+| `0x8F` | 20 | PlayerAction with target | the server reads only bytes 14 to 17 as two small bit fields |
+| `0x97` | 4 | PlayerJoin | only the packet ID is used by the server |
+| `0x9F` | 8 | StateUpdate | `[9F][3 bytes][state:u8][pad][state:u16]` |
+| `0xA0` | 16 | BlockPlace | `[A0][3 bytes][coords:u32][dist:u32][coords:u16][flags:u8]` |
+| `0xBC` | 16 | Movement | `[BC][3 bytes][X:i32][Z:i32][extra:u16]` |
 
 The `0x03` heartbeat starts only after world sync begins, about once a second.
 
 ## Player actions (client to server)
 
-| ID | Size | Name |
-|---|---|---|
-| `0x85` | 20 | Chunk request |
-| `0x86` | 20 | Chunk request variant |
-| `0x87` | variable | Inventory transfer, text starts `say "..."` |
-| `0x91` | 8 | PlayerAction91 |
-| `0x92` | 8 | PlayerAction92 |
-| `0x93` | 6 | PlayerAction93 |
-| `0x94` | 8 | PlayerAction94 |
-| `0x99` | 20 | EntityDataUpd |
-| `0x9C` | 24 | ChunkDataReq |
-| `0x9D` | 20 | ChunkDataReq variant |
-| `0xA1` | 6 | `[A1][seq:u32][arg:u16]` |
-| `0xA4` | 6 | SmallActionA4 |
-| `0xA7` | 6 | SmallActionA7 |
-| `0xAA` | variable | `[AA][3 bytes][u32][u32][u32][count = u32[0x0C] >> 24][count bytes]` |
-| `0xAB` | 6 | `[AB][seq:u32][arg:u16]` |
-| `0xB0` | 20 | EntityInteractB0 |
-| `0xB1` | 8 | PlayerActionB1 |
-| `0xB8` | 6 | `[B8][seq][id:u16]` |
-| `0xB9` | 8 | `[B9][seq][id:u16][action][arg]` |
+The server acts only on the IDs listed here and in the section above. See
+[`../server/handlers.md`](../server/handlers.md) for what each one does.
+
+| ID | Size | Name | Fields the server reads |
+|---|---|---|---|
+| `0x85` | 20 | Block placement | two coordinates in units of 1/64 block |
+| `0x86` | 20 | Interact | same coordinate form as `0x85` |
+| `0x87` | up to 134 | Chat or console command | `[87][3 bytes][len:u8][text]` |
+| `0x91` | 8 | Move inventory item | `[91][3 bytes][count:u16][src:u8][dst:u8]` |
+| `0x92` | 8 | Drop item | `[92][3 bytes][count:u16][slot:u8]` |
+| `0x93` | 6 | Select hotbar slot | `[93][3 bytes][slot:u8]` |
+| `0x94` | 8 | PlayerAction94 | not yet decoded |
+| `0x98` | 20 + 2 per point | Blueprint outline | base X, base Z, two 12-bit values, point count, point offsets |
+| `0x99` | 20 | Blueprint place | two 12-bit values from bytes 14 to 16 |
+| `0x9C` | 24 | Block break or place | not yet decoded |
+| `0x9D` | 20 | Block break or place, compact | not yet decoded |
+| `0xA1` | 6 | Use held item | `[A1][3 bytes][arg:u16]` |
+| `0xA4` | 6 | Equipment change | `[A4][3 bytes][arg:u16]` |
+| `0xA7` | 6 | Set player byte | `[A7][3 bytes][value:u8]` |
+| `0xAB` | 6 | View distance | `[AB][3 bytes][arg:u16]` |
+| `0xB0` | 20 | Spawn or enter vehicle | base coordinates, two packed bytes at offsets 16 and 17 |
+| `0xB1` | 8 | Move item into container | `[B1][3 bytes][item:u16][slot:u16]` |
+| `0xB8` | 6 | Use item | `[B8][3 bytes][item:u16]` |
+| `0xB9` | 8 | Use item with action | `[B9][3 bytes][item:u16][action:u8]` |
+
+The ID `0xAA` was seen in captures going from client to server. The server has
+no handler for it, so it is ignored.
 
 ## World data (server to client)
 
@@ -111,10 +117,10 @@ seed, or `0x0B` was sent).
 | `0x8A` | variable | EntityAnim | `[8A][id:3][u32][u16][animLen:u16][anim]` |
 | `0x8B` | 6 | Despawn | `[8B][id:3][u16]` |
 | `0x8C` | 6 | Despawn | `[8C][id:3][field:u16]`, low 6 bits of field = slot |
-| `0x95` | 6 | EntityDamage | `[95][id:3][value:u16]` |
-| `0x98` | variable | EntitySpawnUpdate | `[98][3 bytes][u32][u32][u32][count:u8][count x u16]` |
+| `0x90` | variable | InventoryUpdate | sent after an inventory change |
+| `0x95` | 6 | Reject | `[95][--][seq:u16][reason][--]`, the shared rejection reply |
 | `0x9B` | 8 | EntityAction9B | `[9B][id:3][value:u32]` |
-| `0x9E` | variable | QuestData | `[9E][id:3][len:u8][3 bytes][data]` |
+| `0x9E` | variable | BlockUpdate | built by `0x4A3CA0`; full layout not yet decoded |
 | `0xA3` | 6 | EntityCounter | `[A3][id:3][counter:u16]` |
 | `0xA6` | variable | EntityList | `[A6][id:3][count:u8][pad:u8][count x u16]` |
 | `0xA8` | 6 | EntitySlotUpdate | `[A8][id:3][slot:u8][flags:u8]` |

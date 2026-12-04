@@ -9,63 +9,291 @@ and jumps to one of 30 handlers.
 | Handler jump table | `0x49F260` | 30 function addresses |
 | Handler index table | `0x49F2D8` | 190 bytes, one per packet ID `0x03` to `0xBD` |
 
+## Finding the player
+
+The dispatch matches the datagram's source address and port against a 64-entry
+table at `dispatch + 0x192` (16 bytes per slot). The matching entry gives the
+slot, 0 to 63. A datagram from an address that is not in the table is not
+dispatched.
+
+In every handler the packet buffer is addressed as `EDI`. Offsets below are
+from the first byte of the packet. Bytes 1 to 3 are read but not used by most
+handlers.
+
+## Sequence byte
+
+The dispatch object holds one server-wide sequence byte at `dispatch + 0x3430`.
+Handlers compare the sequence byte in the packet against it, modulo 256.
+
+## Rejection packet `0x95`
+
+A 6-byte reliable packet built by `0x4A45E0`:
+
+| Offset | Meaning |
+|---|---|
+| 0 | `0x95` |
+| 2 to 3 | reliable sequence number |
+| 4 | reason, chosen by the handler |
+
+Bytes 1 and 5 are not initialised by the builder.
+
 ## Handlers
 
-The server acts on about 25 packet IDs. Every other ID goes to handler 29,
-which does nothing.
+The server acts on 25 packet IDs. Every other ID goes to handler 29, which
+does nothing.
 
-| Handler | Address | Packet ID | What it does | Decoded |
-|---|---|---|---|---|
-| 0 | `0x49E2BE` | `0x03`, `0x04` | player position update | no |
-| 1 | `0x49E400` | `0x0B` | calls slot `+0x17C`, a no-op. Nothing happens here. | yes |
-| 2 | `0x49E29E` | `0x7F` | ack: reads `u16` at offset 2, passes it to the ack tracker `0x4A7000` | yes |
-| 3 | `0x49E41A` | `0x85` | chunk request: copies 20 bytes of coordinates; drops the request if its sequence byte is more than 40 from the expected value | partial |
-| 4 | `0x49E53F` | `0x86` | chunk request variant | no |
-| 5 | `0x49E5A7` | `0x87` | inventory transfer / chat | no |
-| 6 | `0x49E613` | `0x8E` | move with animation | no |
-| 7 | `0x49E77A` | `0x8F` | player position | no |
-| 8 | `0x49E899` | `0x91` | player action | no |
-| 9 | `0x49E8C7` | `0x92` | player action | no |
-| 10 | `0x49E8EF` | `0x93` | player action | no |
-| 11 | `0x49E91D` | `0x94` | player action | no |
-| 12 | `0x49EA12` | `0x97` | small state update | no |
-| 13 | `0x49EA29` | `0x98` | entity spawn update | no |
-| 14 | `0x49EBA2` | `0x99` | entity data update | no |
-| 15 | `0x49EC45` | `0x9C` | chunk data request | no |
-| 16 | `0x49ED85` | `0x9D` | chunk data request variant | no |
-| 17 | `0x49EE3A` | `0x9F` | player state: starts the world sync stream | no |
-| 18 | `0x49EEA8` | `0xA0` | player state | no |
-| 19 | `0x49EED9` | `0xA1` | small action | no |
-| 20 | `0x49EF35` | `0xA4` | small action | no |
-| 21 | `0x49EF07` | `0xA7` | small action | no |
-| 22 | `0x49EF63` | `0xAB` | small action | no |
-| 23 | `0x49EF8D` | `0xB0` | entity interact | no |
-| 24 | `0x49F00E` | `0xB1` | player action | no |
-| 25 | `0x49F076` | `0xB8` | player action | no |
-| 26 | `0x49F0DB` | `0xB9` | player action | no |
-| 27 | `0x49F143` | `0xBC` | player data (health) | no |
-| 28 | `0x49F16E` | `0xBD` | connect probe: logs "Incoming connection from", calls `0x49F450` | yes |
-| 29 | `0x49F239` | all others | does nothing | yes |
+| Handler | Address | Packet ID | Size | What it does | Reply |
+|---|---|---|---|---|---|
+| 0 | `0x49E2BE` | `0x03`, `0x04` | 6, 7 | input update: stores the packet in per-slot rings | none |
+| 1 | `0x49E400` | `0x0B` | 1 | calls a function that does nothing | none |
+| 2 | `0x49E29E` | `0x7F` | 4 or more | ack: passes the sequence number to `0x4A7000` | none |
+| 3 | `0x49E41A` | `0x85` | 20 | block placement request | `0x95` on failure |
+| 4 | `0x49E53F` | `0x86` | 20 | interact request | `0x95` on failure |
+| 5 | `0x49E5A7` | `0x87` | 134 max | chat text or console command | `0x88` for chat |
+| 6 | `0x49E613` | `0x8E` | 24 | player action: stores a derived byte at `player + 0x316` | none |
+| 7 | `0x49E77A` | `0x8F` | 20 | player action with a target position | `0x95` on failure, `0x9E` on success |
+| 8 | `0x49E899` | `0x91` | 8 | move an inventory item between slots | `0x90` |
+| 9 | `0x49E8C7` | `0x92` | 8 | drop an item into the world | `0x90` |
+| 10 | `0x49E8EF` | `0x93` | 6 | select the active hotbar slot | none |
+| 11 | `0x49E91D` | `0x94` | 8 | player action | `0x90` |
+| 12 | `0x49EA12` | `0x97` | 4 | player join: spawns the player | chat "joined the game" |
+| 13 | `0x49EA29` | `0x98` | 20 + 2n | blueprint outline | none |
+| 14 | `0x49EBA2` | `0x99` | 20 | blueprint place | none |
+| 15 | `0x49EC45` | `0x9C` | 24 | block break or place | `0x95` on failure |
+| 16 | `0x49ED85` | `0x9D` | 20 | block break or place, compact form | `0x95` on failure |
+| 17 | `0x49EE3A` | `0x9F` | 8 | queues a state update | none directly |
+| 18 | `0x49EEA8` | `0xA0` | 16 | block placement or destruction | `0x90` |
+| 19 | `0x49EED9` | `0xA1` | 6 | use the held item | `0x9E` |
+| 20 | `0x49EF35` | `0xA4` | 6 | equipment change | `0x9E` |
+| 21 | `0x49EF07` | `0xA7` | 6 | sets the player byte at `player + 0x316` | none |
+| 22 | `0x49EF63` | `0xAB` | 6 | view distance | `0xAC` |
+| 23 | `0x49EF8D` | `0xB0` | 20 | spawn or enter a vehicle entity | see below |
+| 24 | `0x49F00E` | `0xB1` | 8 | move an item into a container | none from the handler |
+| 25 | `0x49F076` | `0xB8` | 6 | use an item by id | none |
+| 26 | `0x49F0DB` | `0xB9` | 8 | use an item by id with an action byte | none |
+| 27 | `0x49F143` | `0xBC` | 16 | movement update | `0x96` |
+| 28 | `0x49F16E` | `0xBD` | 4 | connect probe: calls `0x49F450` | accept or refuse |
+| 29 | `0x49F239` | all others | any | does nothing | none |
 
-"Packet ID" follows the index table, which starts at ID `0x03`. The names in
-the table come from earlier captures and have not all been confirmed against
-the handler code.
+Handlers 15, 16, 19, 20 and 22 are still being checked against the code; their
+rows come from an earlier reading.
 
-## Notes on decoded handlers
+## Packet layouts
 
-### Handler 1: `0x0B`
+### `0x03` and `0x04`: input update
 
-The code loads slot `+0x17C` from the vtable and calls it with the slot
-number. That slot holds `0x47D270`, which returns immediately. So a client
-sending `0x0B` does not trigger the leave routine from here. The real leave
-routine is `0x4A4810` at slot `+0x168`.
+The handler checks the sequence byte, then stores the packet's bytes in
+per-slot rings inside the dispatch object (five byte rings at
+`dispatch + 0x5D34` to `+0x5E34` and a 64-bit mask at `+0x5E74`). It also calls
+`0x4E7730` and records the result. What consumes these rings has not been
+traced.
 
-### Handler 2: `0x7F`
+Writes happen in full only when the packet's sequence byte is less than 64 ahead
+of the server's byte.
+
+### `0x7F`: ack
 
 The sequence number is taken from bytes 2 and 3 of the packet. This confirms
 the ack layout in [`../protocol/reliable.md`](../protocol/reliable.md).
 
-### Handler 28: `0xBD`
+### `0x85`: block placement
+
+A 20-byte packet. The handler takes two integers from the packet, which are in
+units of 1/64 block, and converts them to block coordinates. It then either:
+
+- **fast path:** queues the request without validation, when the packet's
+  sequence byte is 1 to 39 ahead of the server's byte, or
+- **validation:** calls `0x4C33B0`, which checks that the player's position is
+  within 10 blocks of the target.
+
+If validation fails, the server sends `0x95`.
+
+### `0x86`: interact
+
+A 20-byte packet. The handler calls `0x4C3A70`, which applies the same distance
+check as `0x85` and, if a flag in the connection object is set, skips the
+check. The meaning of that flag is not confirmed.
+
+### `0x87`: chat and console commands
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0 | 1 | `0x87` |
+| 1 to 3 | 3 | not used |
+| 4 | 1 | text length |
+| 5 | length | text |
+
+The text is capped at 127 characters. A tokenizer (`0x4A6290`) splits it into a
+command word and up to 8 arguments, then passes them to the command interpreter
+at `0x49D570`.
+
+The command `say <text>` is chat. The server prints it on its own console and
+sends it to every player as a `0x88` packet through the reliable sender.
+
+Other commands are console or admin commands. Only `say` sends a packet to
+players, so this handler is not an inventory transfer.
+
+### `0x8E`: player action
+
+A 24-byte packet. The handler derives a 6-byte value from the packet and the
+player's stored action record, then calls `0x4C47F0`, which stores it at
+`player + 0x316`. No position is validated.
+
+### `0x8F`: player action with target
+
+A 20-byte packet. The handler copies four 4-byte payload words and decodes
+only bytes 14 to 17: two small bit fields, one byte and one flag. It calls
+`0x4C45B0`, which checks the player's zone and may send a `0x9E` block update.
+
+The server does not treat `0x8F` as a position update, so the earlier layout
+`[8F][seq][x][y][z][yaw]` is wrong. What the client puts in the other bytes is
+not yet known.
+
+### `0x91`: move inventory item
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 to 5 | 2 | count |
+| 6 | 1 | source inventory slot |
+| 7 | 1 | destination inventory slot |
+
+Calls `0x4C4810`, which moves or swaps the stacks and sends an inventory
+update `0x90`.
+
+### `0x92`: drop item
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 to 5 | 2 | count |
+| 6 | 1 | inventory slot |
+
+Calls `0x4C4E20`, which places a dropped-item entity in front of the player
+and sends `0x90`.
+
+### `0x93`: select hotbar slot
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 | 1 | slot, must be below 10 |
+
+Calls `0x4C5450`, which updates the player's active hand state.
+
+### `0x97`: player join
+
+Only the packet ID is used. The handler calls `0x49E060` with the slot, which
+spawns the player, and broadcasts `<name> joined the game` through the chat
+sink. The player's joined flag at `owner + 0xB0E8 + slot` is set to 1.
+
+The server does not read the three bytes the client sends after the ID.
+
+### `0x98`: blueprint outline
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 | 4 | base X |
+| 8 | 4 | base Z |
+| 14 to 16 | 3 | two 12-bit values |
+| 17 | 1 | bits 0 to 5: point count (at most 32); bits 6 and 7 must be 0 |
+| 18 | 2 per point | point offsets from the base |
+
+The handler builds a polygon from the points and stores it on the player at
+`player + 0x234`, `+0x238` and `+0x23C`. A point count of zero clears the
+stored outline. More than 32 points drops the packet.
+
+### `0x99`: blueprint place
+
+A 20-byte packet. It carries the same two 12-bit values as `0x98` and rebuilds
+the stored outline through `0x4C2910`. No validation and no reply.
+
+### `0x9F`: state update
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 | 1 | state byte |
+| 6 to 7 | 2 | state word |
+
+The handler appends a 12-byte record to a list at `dispatch + 0x3414`. A record
+with the same slot, byte and word as one already in the list is dropped.
+
+The main network tick reads this list. See
+[`world-sync.md`](world-sync.md) for how it relates to the sync stream.
+
+### `0xA0`: block placement or destruction
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 to 7 | 4 | block coordinates or face |
+| 8 to 11 | 4 | hit distance |
+| 12 to 13 | 2 | block coordinates |
+| 14 | 1 | flags; bit 0 selects place or destroy |
+
+Calls `0x4C3EE0`, which raycasts from the player's position and either places a
+block, throws an item or uses a tool. It then sends `0x90`.
+
+### `0xA7`: set player byte
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 | 1 | value stored at `player + 0x316` |
+
+### `0xB0`: spawn or enter vehicle
+
+A 20-byte packet.
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 | 4 | base coordinate A |
+| 8 | 4 | base coordinate B |
+| 16 | 1 | bits 0 to 5: offset for A; bits 6 and 7: orientation |
+| 17 | 1 | bits 0 to 5: offset for B; bit 6: a flag |
+
+Calls `0x4C29C0`. The player must be holding an item whose type byte is `0x8C`.
+The function creates a new entity from the held item's id. The meaning of the
+orientation bits and the flag is not confirmed, and whether the new entity is
+broadcast to other players was not traced.
+
+### `0xB1`: move item into container
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 to 5 | 2 | item id |
+| 6 to 7 | 2 | destination container slot |
+
+The handler looks the item up with `0x4FB740` and hands it to `0x4C2D00`.
+
+### `0xB8` and `0xB9`: use item
+
+| Packet | Offset | Size | Meaning |
+|---|---|---|---|
+| `0xB8` | 4 to 5 | 2 | item id |
+| `0xB9` | 4 to 5 | 2 | item id |
+| `0xB9` | 6 | 1 | action, must be below 4 |
+
+### `0xBC`: movement update
+
+A 16-byte packet.
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4 | 4 | X |
+| 8 | 4 | Z |
+| 12 to 13 | 2 | extra value, passed on but not stored |
+
+Calls `0x4C26C0`. It checks that the target position is reachable, then stores
+the two coordinates as floats at `player + 0x74` and `player + 0x78`, using the
+conversion `(value - 32) * 0.015625`. It then sends a `0x96` packet back to the
+player through the reliable sender.
+
+This packet is not a health update; the earlier layout with health fields is
+wrong.
+
+### `0x0B`: client disconnect
+
+The code calls a function that returns immediately. So a client sending `0x0B`
+does not trigger the leave routine from here. The real leave routine is
+`0x4A4810` at owner slot `+0x17C`.
+
+### `0xBD`: connect probe
 
 The server formats the sender's address, logs it, and passes the packet to the
 connect handler `0x49F450`. That handler checks version, password, duplicate
@@ -81,7 +309,8 @@ name and server full, then sends an 8-byte accept or refuse.
 3. Frees the per-slot objects and clears the in-game flag.
 4. Logs `<name> left the game`.
 
-## Still to decode
+## Still open
 
-The handlers marked "no" above, and the question of what actually triggers
-`0x4A4810`, since the `0x0B` handler does not.
+- What actually triggers `0x4A4810`, since the `0x0B` handler does not.
+- What the client puts in the unused bytes of `0x8F`.
+- The meaning of the orientation bits in `0xB0`.
