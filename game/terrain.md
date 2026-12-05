@@ -112,10 +112,30 @@ packed coordinate word**. The ids this pass writes:
 
 It also calls `0x4D3C70` when the surface type is `6`, `0x4D1190` for types `2`
 and `0x1B` above height `0x851` (2129), and `0x4CF810`, `0x4D39D0` and
-`0x4D1E10` by a per-cell random value. None of those five bodies has been read.
+`0x4D1E10` by a per-cell random value.
 
-No water flag and no lava block id is written by this pass; both belong to
-`0x4CB930`.
+### The five feature emitters
+
+All five write a quadratic quad list into a brush writer — `0x417080`, mirrored
+server-side by `0x4ECB40` — which takes the block id as its second argument, then
+set individual blocks through `0x4193D0`.
+
+| Function | Called when | What it builds |
+|---|---|---|
+| `0x4D3C70` | surface type `6` | a **tree**: a vertical trunk of height drawn from the RNG plus 2 on the tall variant, and a four-way crown spun from one 8-delta delta table. **8 quads of block `0xFA`** per pass, plus a second 8-quad set when a branch offset is drawn |
+| `0x4D1190` | types `2` and `0x1B`, height `> 0x851` | a **ribbed spire** at height from a 9-bit draw. Block id `3`, `4` or `5` by the RNG, or `0x2F` when the depth float exceeds `0.75`. Two mirrored loops write **3 quads** each and set a block at one of four tips |
+| `0x4CF810` | per-cell random `< 3` | a **grove**: four rounds, each with **4 quads of block 3/4/5** (or `0x2F`), then 0 to 4 flower or fungus spokes, a 0 to 4 sprout row, and a 12-quad shrub |
+| `0x4D39D0` | per-cell random `3` to `5` | a **4-fold pinwheel**, the smallest of the five at 657 bytes. **4 quads of block `3`** per arm, chirality from a second draw, with one probe-placed block per pass |
+| `0x4D1E10` | per-cell random `>= 6` | a **square-bore shaft**: a 12-entry rib cage rotated into four orientations at each level stepped downward, body ids `0x0F`/`0x10`, ribs `3`/`4`/`, 0x2F`, and a **12-quad cap** |
+
+The recurring ids `3`, `4` and `5` are the settled base-block material ids, so the
+decoration brush is painting terrain material, not a separate decoration block.
+`0x2F` is the override for high altitude, keyed on the same `0.75` float the
+post-pass uses.
+
+South of the emitters there are no separate "block" objects: the emitters write
+mesh quads and blocks directly into the chunk, which is why there is no entity
+list for them.
 
 ## Base block selection
 
@@ -205,11 +225,69 @@ not the chunk id, and `+0x2C` is the tail-entry count, not a word saved in the
 region file. The region file stores a chunk id elsewhere in its 21-byte header.
 The derived grids are computed, not stored.
 
-Three 81-byte biome strips and four summary dwords are computed on load and
-written near the end of the object; they are not stored in the file.
+Three 81-byte biome strips and four summary dwords are computed at load by
+`0x4D45C0` and written near the end of the object; they are not stored in the
+file.
 
-Three 81-byte biome strips and four summary dwords are computed on load and
-written near the end of the object; they are not stored in the file.
+### Biome strips
+
+`0x4D45C0` first resolves a **structure** out of a cached 8-slot region table at
+`this+0x470`, keyed by `regionX = param_1 >> 4` and `regionZ = param_2 >> 4`, and
+only then fills three 81-byte strips by walking a 9×9 grid over the 64×64 chunk
+at 8 blocks per sample, from three re-initialised noise channels:
+
+| Offset | Strip | Per-byte layout |
+|---|---|---|
+| `+0x1D88` | 1 | top 2 bits = table **row**, low 6 bits = blend weight 0..63 |
+| `+0x1DD9` | 2 | top 2 bits = table **column**, low 6 bits = blend weight |
+| `+0x1E2A` | 3 | palette selector: below `0x30` one 9-float constant set with a fade in over `0x1F`..`0x30`, at or above `0xD0` a second set with a fade over `0xD0`..`0xE1`, and the base record in between |
+
+The two 2-bit selectors combine into one of **16 entries of a 4×4 table at
+`world+0x2614`**, each entry 112 bytes, and the low-6-bit weights drive a
+bilinear blend. The consumer is `0x4D5010`, which reads
+`strip1[i] >> 6` for the row and `strip2[i] >> 6` for the column and then
+`*(undefined4 **)(param_1 + 0x2614 + ((uint)bVar8 + (uint)bVar9 * 4) * 4)`.
+
+The four dwords at `+0x1E7C`..`+0x1E88` are **(type/id, originX, originZ,
+sizeX | sizeZ<<8)** — a structure descriptor, not biome data. The consumer uses
+them to position the strips in world space, which means the strips are
+per-**structure-cell** entries rather than per-world-chunk biome data.
+
+The earlier note that these were "computed from the chunk coordinate" was too
+simple: the coordinate is only the cache key, and the content comes from a
+structure record.
+
+Three 81-byte biome strips and four summary dwords are computed at load by
+`0x4D45C0` and written near the end of the object; they are not stored in the
+file.
+
+### Biome strips
+
+`0x4D45C0` first resolves a **structure** out of a cached 8-slot region table at
+`this+0x470`, keyed by `regionX = param_1 >> 4` and `regionZ = param_2 >> 4`, and
+only then fills three 81-byte strips by walking a 9×9 grid over the 64×64 chunk
+at 8 blocks per sample, from three re-initialised noise channels:
+
+| Offset | Strip | Per-byte layout |
+|---|---|---|
+| `+0x1D88` | 1 | top 2 bits = table **row**, low 6 bits = blend weight 0..63 |
+| `+0x1DD9` | 2 | top 2 bits = table **column**, low 6 bits = blend weight |
+| `+0x1E2A` | 3 | palette selector: below `0x30` one 9-float constant set with a fade in over `0x1F`..`0x30`, at or above `0xD0` a second set with a fade over `0xD0`..`0xE1`, and the base record in between |
+
+The two 2-bit selectors combine into one of **16 entries of a 4×4 table at
+`world+0x2614`**, each entry 112 bytes, and the low-6-bit weights drive a
+bilinear blend. The consumer is `0x4D5010`, which reads
+`strip1[i] >> 6` for the row and `strip2[i] >> 6` for the column and then
+`*(undefined4 **)(param_1 + 0x2614 + ((uint)bVar8 + (uint)bVar9 * 4) * 4)`.
+
+The four dwords at `+0x1E7C`..`+0x1E88` are **(type/id, originX, originZ,
+sizeX | sizeZ<<8)** — a structure descriptor, not biome data. The consumer uses
+them to position the strips in world space, which means the strips are
+per-**structure-cell** entries rather than per-world-chunk biome data.
+
+The earlier note that these were "computed from the chunk coordinate" was too
+simple: the coordinate is only the cache key, and the content comes from a
+structure record.
 
 ## Landmarks and structures
 
@@ -230,9 +308,8 @@ terrain world type. The world-type question is being re-checked separately.
   `id * 0x34` from `DAT_0053937c`; the id-to-name table was not opened).
 - The `0x84C` u16 slots at header offset +14 of sub-volumes 3 and 4 — two bytes
   past the id byte, so they are probably not ids.
-- The bodies of `0x4D3C70`, `0x4D1190`, `0x4CF810`, `0x4D39D0` and `0x4D1E20`.
-- The per-byte meaning of the three biome strips from `0x4D45C0`.
 - The exact operand roles of the 1-vs-2 surface split.
 - The exact upper bound used by the permutation shuffle.
+- Lava placement, and whether any emitter writes a water flag.
 - The per-byte meaning of the three biome strips from `0x4D45C0`.
 - The exact upper bound used by the permutation shuffle.
