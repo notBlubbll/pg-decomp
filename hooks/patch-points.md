@@ -1,170 +1,142 @@
 # Patch points
 
-This page lists places where a byte-level change alters behaviour. Addresses are
-virtual addresses at image base `0x400000`.
+This page lists every byte-level difference between the **unpatched** `pgCore.dll`
+and the **patched** one shipped in `GAME\`.
 
-Section mapping, read from the PE headers of both files:
+The unpatched reference is **`temp_verify.exe`** in the project root — the same
+2,762,240 bytes, containing the original `pangenesisgame.com` host and `/login/*.php`
+routes. Diffing the two gives 1007 differing bytes in 64 contiguous runs:
+**31 runs in `.text`, about 24 logical code edits**, plus 7 string edits and 1 domain
+edit in `.rdata`.
 
-| File | Section | VA | File offset |
-|---|---|---|---|
-| both | `.text` | 0x1000 | 0x400 |
-| server | `.rdata` | 0x120000 | 0x11F000 |
-| client | `.rdata` | 0x221000 | 0x220000 |
+VA = file offset + `0x400C00` for `.text`, and + `0x401000` for `.rdata`.
 
-So `.text` patches use **file offset = VA − 0x400C00**, and `.rdata` strings use
-**file offset = VA − 0x401000**. Every "original bytes" below was hexdumped from
-the file at that offset; none is guessed. `90` is a NOP.
+## What this patch actually is
 
-Files: `GAME\PangenesisServer.exe` and `GAME\pgCore.dll`.
+**It is an auth-bypass hardpatch, not a host rename.** The host and route strings are
+the visible part. The `.text` edits do eight things:
 
-## Server: `PangenesisServer.exe`
+1. Force UI and state flags so the offline-mode HUD paths light up.
+2. Suppress every emitted `hudmultoffline` and `hudauthoffline` message that would
+   betray an online dependency.
+3. Kill the post-login state dispatcher while stamping connection state `2` manually.
+4. Switch network requests from HTTP objects to raw sockets.
+5. Hardcode success where the request factory `0x51A100` previously gated.
+6. Remap UI message-type ids `{2, 3, 6, 8, 9}` to `0x0A`.
+7. Neutralise the `klupdate` integrity-probe call chain and rewrite its target into a
+   file probe.
+8. Widen a 20-second window to 60 seconds.
 
-### World seed
+## The opcodes are NOT game protocol packets
 
-The seed is assembled from four `rand()` calls in `0x44D9F0`, each masked to a
-byte. Replace each call with `mov eax, imm32` and the existing masking chain
-keeps the immediate, pinning the seed deterministically.
+This is the single most important thing to know before reading the rest.
 
-| VA | File off | Original | Replacement | Seed byte |
-|---|---|---|---|---|
-| `0x0044DC95` | `0x0004D095` | `E8 46 3F 0B 00` | `B8 <b0> 00 00 00` | 0 |
-| `0x0044DCA2` | `0x0004D0A2` | `E8 39 3F 0B 00` | `B8 <b1> 00 00 00` | 1 |
-| `0x0044DCB1` | `0x0004D0B1` | `E8 2A 3F 0B 00` | `B8 <b2> 00 00 00` | 2 |
-| `0x0044DCC3` | `0x0004D0C3` | `E8 18 3F 0B 00` | `B8 <b3> 00 00 00` | 3 |
+The nine remaps change immediates feeding `0x56C2F0` (the packet or message builder,
+243 callers) into `0x46B6E0` (post or enqueue message). Those are **UI message type
+ids**, not UDP game packet IDs. The game protocol — packet IDs `0x00` through `0xBD`,
+their layouts and serialization — is untouched by this patch.
 
-For seed `0x04030201` the four replacements are `B8 01 …`, `B8 02 …`,
-`B8 03 …`, `B8 04 …`.
+Anyone worried the protocol documentation is invalid because of these remaps can stop
+worrying. It isn't.
 
-### MD5 digest check `0x478810`
+## The string patch
 
-The digest checker compares 32 bytes and returns a byte. All four callers — the
-`global.klw` loader, the region loader and two more world loaders — branch on
-that byte, so one edit covers every save file.
-
-| Patch | VA | File off | Original | Replacement | Effect |
-|---|---|---|---|---|---|
-| A (recommended) | `0x00478810` | `0x00077C10` | `55 8B EC 83` | `B0 01 C3` | `mov al,1; ret` at entry — always reports OK and skips the MD5 compute |
-| B (minimal) | `0x0047885C` | `0x00077C5C` | `32 C0` | `B0 01` | only the mismatch path changes to return 1 |
-
-### Auth result `0x49DBA0`
-
-`0x49DC05` refuses ("could not be authenticated"); `0x49DBFC` defers to state 2.
-
-| Patch | VA | File off | Original | Replacement | Effect |
-|---|---|---|---|---|---|
-| Always accept | `0x0049DC05` | `0x0009D005` | `0F 84 EB 00 00 00` | `90 x6` | refuse path unreachable |
-| Also never defer | `0x0049DBFC` | `0x0009CFFC` | `0F 84 A2 01 00 00` | `90 x6` | never takes state 2 |
-
-### Ban check `0x49F8F0`
-
-Tests the ban flag at `byte ptr [ecx+8]`; a banned name normally falls through to
-an `0A 03` refusal.
-
-| Patch | VA | File off | Original | Replacement | Effect |
-|---|---|---|---|---|---|
-| Always admit | `0x0049F9A6` | `0x0009FDA6` | `0F 84 98 00 00 00` | `E9 99 00 00 00 90` | `je` becomes `jmp`, same target — banned names are admitted |
-
-### Connect handler `0x49F450`
-
-Three gates, in order: player cap, password, protocol version.
-
-| Patch | VA | File off | Original | Replacement | Len | Effect |
-|---|---|---|---|---|---|---|
-| Player-cap bypass | `0x0049F4E0` | `0x0009E4E0` | `72 07` | `EB 07` | 2 | "server full" branch never runs |
-| Password bypass | `0x0049F5FB` | `0x0009F9FB` | `C6 85 E1 FE FF FF 01` | `C6 85 E1 FE FF FF 00` | 7 | mismatch no longer sets the wrong-password flag |
-| Version bypass | `0x0049F607` | `0x0009FA07` | `74 22` | `EB 22` | 2 | the `== 0x17` gate always passes |
-
-The version gate is `66 83 7A 02 17` at `0x49F602`, so patching the version word
-on the client without also patching this will still be refused.
-
-### Reliable RTT sampler `0x4A7100`
-
-An 8-sample ring at `+0x28[+0x4C*4]` averaged by `shr dword [eax+0x48],3`.
-
-| Patch | VA | File off | Original | Replacement | Effect |
-|---|---|---|---|---|---|
-| No smoothing | `0x004A7152` | `0x000A7152` | `C1 68 48 03` | `C1 68 48 00` | RTT = 8-sample sum, a very patient retry timeout |
-| Fixed floor | `0x004A7106` | `0x000A7106` | `B9 01 00 00 00` | `B9 32 00 00 00` | each sample floored at 50 ms |
-
-## Client: `pgCore.dll`
-
-### Login host strings
-
-Seven occurrences, all `pg-auth.znw-gam.es`. The literal is 18 characters plus a
-NUL, so a replacement must be at most 18 characters, with any remainder zeroed to
-the string's own terminator. Each is the `Host:` line of a distinct auth
-template.
-
-| # | File off | VA | Template |
-|---|---|---|---|
-| 1 | `0x00259259` | `0x0065A259` | `POST /auth/keepalive.pan … user=%s&sid=%s` |
-| 2 | `0x0025ACB6` | `0x0065BCB6` | `GET /auth/servers.pan` |
-| 3 | `0x0025AEFD` | `0x0065BEFD` | `POST /auth/login.pan … user=%s&pass=` |
-| 4 | `0x0025F5D4` | `0x006605D4` | bare standalone host string — the connect or resolve name |
-| 5 | `0x0025F921` | `0x00660921` | `POST /auth/regserver.pan … port=%s` (hosting) |
-| 6 | `0x0025FA23` | `0x00660A23` | `POST /auth/checkserver.pan … user=%s&serve` |
-| 7 | `0x0025FFC2` | `0x00660FC2` | `POST /auth/joinserver.pan … user=%s&sid=%s&server=%s` |
-
-The complete reference template for the join request is at file offset
-`0x25FF8C`. Those seven strings are the full auth surface the client speaks.
-
-**Two earlier notes are now wrong.** Searching the shipped binary for
-`pangenesisgame` returns **zero hits**, so that host is not present to be
-patched; and the shipped routes are already `/auth/` and `.pan`, so the string
-rewrite described below is baked in rather than something a launcher still has to
-do.
-
-### Protocol version word in the 42-byte connect packet
-
-Inside `0x526DC0`, `mov eax,0x17` then `mov [esp+0x3E],ax` writes the version
-word at packet offset 2.
-
-| Patch | VA | File off | Original | Replacement | Effect |
-|---|---|---|---|---|---|
-| Version word | `0x00527708` | `0x000126B08` | `B8 17 00 00 00` | `B8 <ver> 00 00 00` | the word written into the connect packet |
-
-### Screen message suppression
-
-The two edits whose offsets were never recorded are both still present in the
-shipped binary as exact byte patterns.
-
-**Edit 1** — the screen dispatcher `0x46B7E0` skips its switch. A 6-byte
-overwrite `E9 2A 00 00 00 90` at **VA `0x0046B7FE`, file offset `0x0006ABFE`**
-replaces the switch block's entry, jumping to `0x46B82D` and past the
-`push esi; push edi; cmp al,1; je …; cmp al,2` tail at `0x46B804`.
-
-**Edit 2** — the message-box write in `0x46B6E0` is killed. Six `90` bytes at
-**VA `0x0046B7CC`, file offset `0x0006ABCC`**, between `mov eax,[ebx+0xa08]` at
-`0x46B7C8` and `mov byte [eax+0x40],1` at `0x46B7D2`.
-
-To replay on a clean binary, write `E9 2A 00 00 00 90` at `0x6ABFE` (recompute
-the rel32 if you re-anchor the jump) and `90 90 90 90 90 90` at `0x6ABCC`.
-
-### A note on `0x525E3C`
-
-The dispatcher `0x524B70` site listed in the earlier version of this page is a
-*proposed* location, not a pre-applied edit. The current bytes at
-VA `0x525E3C` (file offset `0x12523C`) are `8B 93 FC F2 FE FF`
-(`mov edx,[ebx-0xD04]`), unchained.
-
-## String patches
-
-The launcher work rewrote strings inside the client instead of patching code.
-In the **shipped** binary these are already in place, and there is no
-`pangenesisgame.com` left to change:
-
-| Original | Replacement |
+| Original | Patched |
 |---|---|
-| `/login/` | `/auth/` |
-| `.php` | `.pan` |
 | `pangenesisgame.com` | `pg-auth.znw-gam.es` |
+| `/login/keepalive.php` | `/auth/keepalive.pan` |
+| `/login/servers.php` | `/auth/servers.pan` |
+| `/login/login.php` | `/auth/login.pan` |
+| `/login/regserver.php` | `/auth/regserver.pan` |
+| `/login/checkserver.php` | `/auth/checkserver.pan` |
+| `/login/joinserver.php` | `/auth/joinserver.pan` |
 
-If you are working from a different client build, these are the replacements to
-make in place.
+The host swap is same-length, 18 characters each, so it is a clean in-place overwrite.
+The routes are **not** same-length — `/login/` is 7 characters and `/auth/` is 6 — so
+they were rewritten rather than swapped.
 
-## Count
+## The code patches
 
-Eighteen byte-level patch locations: thirteen server edits across eight sites
-(the four seed calls, the MD5 check, two auth-result jumps, the ban jump, and the
-cap, password, version and RTT edits), and client-side seven host strings, one
-protocol-version word, and the two recovered message-box edits.
+### Dispatcher kill-switch, `0x46B7CE`–`0x46B81C`
+
+**An earlier version of this page described these as "message box suppression" at
+file offsets `0x6ABFE` and `0x6ABCC`. That was wrong** — neither offset differs beyond
+what the diff shows. The real edits are:
+
+- `0x46B7CE` (6 bytes): the tail of the previous function, `mov byte[rbx+0xA15], dl`,
+  NOPed out. One writer of the connection state byte is removed.
+- `0x46B800` (4 + 1 bytes): the dispatcher head `mov al,[rbx+0xA15]` is overwritten
+  with `jmp 0x46B82F` plus NOP padding. `0x46B82F` is the balanced epilogue, so the
+  whole switch-on-state machine becomes dead — **the dispatcher returns immediately**.
+- `0x46B81B` (1 byte): a rel32 fixup inside the now-dead region, retargeting
+  `jmp 0x46BBCC` to `0x46BBD0`. Dead-code cleanup.
+
+Function `0x46B7E0` is the connection-state dispatcher, switching on `[conn+0xA15]`
+with cases 1, 2 and 3. It is paired with the patch at `0x45F95B`, which now stamps
+state `2` directly instead of branching and queueing a message.
+
+### Packet suppression, `0x461C78` and `0x46E3D8`
+
+Two 38-byte and 30-byte runs delete the two `hudmultoffline` type-2 message
+emitters. At `0x46E3D8` the leading `jne` displacement is retargeted so both outcomes
+land past the NOPed block, making the suppression unconditional.
+
+A third run at `0x46E5FB` splices an early return into `0x46E560`, killing its
+`hudauthoffline` tail and orphaning `0x45F6E0`, which then has zero references in the
+patched build.
+
+### Request-kind flips, `0x4604A1` and `0x527890`
+
+Both flip the second stack argument of `call 0x51A100` from `0` to `1`. Parameter 2
+selects the request kind: `0` builds a `NetworkRequestHTTP`, `1` takes the raw-connect
+branch through `0x4D8480`. So both network requests were switched from HTTP objects to
+raw sockets toward `pg-auth.znw-gam.es`.
+
+### Hardcoded success, `0x46E917`
+
+The call to `0x51A100` is replaced by a literal `mov al, 1` plus NOPs. The following
+`test al, al / jne` always succeeds and the failure path is dead.
+
+### The klupdate probe, `0x46E6C0`
+
+Function `0x46E6C0` was originally a strlen-helper forwarding to a send API. It is
+rewritten to `fopen` and read **`klupdate.klu`** and **`klupdate.exe`** — a licence or
+update-file presence probe — gated on `[ecx+0xA20]`, before falling into retained
+original code keyed on `login_username`.
+
+**But all three stock call sites were excised**, so the patched binary contains zero
+calls or jumps to `0x46E6C0`. The rewrite is inert in isolation. A completion flag was
+also migrated from `+0xA20` to `+0xA4C`.
+
+### UI message-type remaps
+
+Nine immediates changed from `{2, 3, 6, 8, 9}` to `0x0A`, feeding the message builder
+with format objects `hudenteraddr`, `hudnoresolve` and others. These are UI message
+types.
+
+### The window constant, `0x51DA48`
+
+`add ecx, 0x4E20` became `add ecx, 0xEA60` — **20000 to 60000**. A bounded loop
+pushing 16-byte entries. The unit is inferred as milliseconds from magnitude alone and
+was not verified.
+
+### Forced flags
+
+`0x46084E` makes a block unconditional, forcing two child-object enable flags and two
+more bytes on. `0x46BF78` forces `[obj+0x40]` to zero. `0x46C653` NOPs out one
+enable-set.
+
+## What is NOT patched
+
+The game protocol. Packet IDs, their layouts, the reliable transport, chunk
+streaming, entity serialization and the world-sync channels are all untouched. The
+patch is confined to the auth and UI layer.
+
+The **server** binary also carries the host and route patch, but no unpatched server
+was available to diff, so its code patches are unknown. That is a real gap.
+
+## Caveats
+
+Instruction semantics come from disassembly of raw bytes; no runtime validation was
+performed. Any data-driven indirect dispatch reaching the rewritten `0x46E6C0` or the
+orphaned `0x45F6E0` is unverified — a static direct-reference scan found none.
