@@ -466,6 +466,46 @@ The thirteen family records at `table + 0x3D70` are dagger, sword, hammer, mace,
 bow, helmet, magehat, bodyarm, cloak, pants, boots, ring and wand, keyed
 `item<family><n>`.
 
+**The weapon classifier `0x485760` accepts exactly six type bytes.** Any other
+type returns 0 with both damage outputs zeroed:
+
+| Type | Family | Damage rule |
+|---|---|---|
+| `0x0A` | dagger | `byte1 + 1`, then halved |
+| `0x0B` | sword | `byte1 + 1` |
+| `0x0C` | hammer | `byte1 + 1` |
+| `0x0D` | mace | `(byte1 + 1) * 10 >> 3`, i.e. ×1.25 |
+| `0x13` | bow | `byte1 + 1` |
+| `0x14` | wand | `byte1 + 1` |
+
+The spread divisor is `(4 - (byte2 >> 6)) * 4`, giving 16, 12, 8 or 4. Minimum
+damage is `uVar4 - (spread >> 1)` clamped to at least 1, and maximum is
+`min + spread`.
+
+### The ground-name switch `0x484B70`
+
+The byte at `+0x1A` of an item record indexes a hardcoded 34-case name switch,
+now fully decoded:
+
+| Id | Name | Id | Name |
+|---|---|---|---|
+| `0`, `9`, `10` | lit lantern | `7` | brown mushroom |
+| `1` | grass | `8` | purple mushroom |
+| `2`, `3`, `0x2A`, `0x2B` | flower | `0x0D` | **water geyser** |
+| `0x0E` | lava geyser | `0x11`–`0x15` | laservolt NOT / OR / AND / XOR / SPLIT |
+| `0x16` | unlit lantern | `0x17` | stick |
+| `0x18` | fluid drain | `0x19` | laservolt FLUID |
+| `0x1A` | ship light | `0x1B` | poison geyser |
+| `0x1C` | rock | `0x1D` | red pomesor |
+| `0x1E` | blue pomesor | `0x1F` | white pomesor |
+| `0x20` | pomesor seed | `0x21` | bone |
+
+**This does not name the six terrain base-block ids.** Only `1` (grass) overlaps,
+and it is the ground name rather than the material name. Lava geyser `0x0E` is
+named but never written, which confirms the dead-code finding; water geyser
+`0x0D` is named and written, but by the feature emitters rather than the column
+fill.
+
 **Each modifier byte splits into an id and a level:** `id = byte & 0x1F`,
 1-based, and `level = byte >> 5`. The count loop walks bytes 3 to 6 and stops at
 the first byte whose low five bits are zero, so a zero byte is an empty slot and

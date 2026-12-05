@@ -278,6 +278,30 @@ The *stored* packed Y is a different expression again:
 `(u16)(local_f3be + 16*local_f3c8 + word[local_f3d8] + word[base])`, where `base`
 starts at `0x7F0` and decrements by one per pass.
 
+### The ground block names
+
+`0x484B70` is the hardcoded ground-name switch, and it is now fully decoded. The
+byte at `+0x1A` of an item record indexes it:
+
+| Id | Name | Id | Name |
+|---|---|---|---|
+| `0`, `9`, `10` | lit lantern | `7` | brown mushroom |
+| `1` | grass | `8` | purple mushroom |
+| `2`, `3`, `0x2A`, `0x2B` | flower | `0x0D` | **water geyser** |
+| `0x0E` | lava geyser | `0x11`–`0x15` | laservolt NOT / OR / AND / XOR / SPLIT |
+| `0x16` | unlit lantern | `0x17` | stick |
+| `0x18` | fluid drain | `0x19` | laservolt FLUID |
+| `0x1A` | ship light | `0x1B` | poison geyser |
+| `0x1C` | rock | `0x1D` | red pomesor |
+| `0x1E` | blue pomesor | `0x1F` | white pomesor |
+| `0x20` | pomesor seed | `0x21` | bone |
+
+**This does not name the six terrain base-block ids.** The six layers are `1`, `6`,
+`0x33`, `0x1B`, `0x34` and `0x1A`; of those only `1` (grass) appears in this switch,
+and it is the *ground name* rather than the material name. Lava geyser `0x0E` is
+named but never written, which confirms the dead-code finding. Water geyser `0x0D`
+is named and written, but by the feature emitters rather than the column fill.
+
 ## Permutation shuffle range
 
 The shuffle in `0x4A8510` calls `0x4053B0` with **EAX = `0xFF` = 255**, set by a
