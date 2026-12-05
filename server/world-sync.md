@@ -230,18 +230,20 @@ Both links are marked unverified until those two writes are found.
 
 ## Server timing
 
-**There is no caller of the network tick `0x4A0310` in either decompilation** —
-no textual reference, no call-graph edge, no indirect `+0x3C` form and no
-undecompiled code ranges. It is invoked indirectly through the owner vtable.
+**There is no textual caller of the network tick `0x4A0310` in either
+decompilation** — no reference, no call-graph edge and no undecompiled code ranges.
+The reason is now known: it is reached by **two computed virtual hops**, the GUI
+vtable `+8` slot into an owner vtable slot, so no static cross-reference can exist.
+See [`runtime.md`](runtime.md).
+
 `WinMain` `0x4B9DC0` calls `timeBeginPeriod(1)` and runs a sleep-less
-`PeekMessage` loop, and the only `Sleep()` in the image — `Sleep(5)` in
-`0x44E570` — never reaches the tick.
+`PeekMessage` loop — the server **busy-spins**, uncapped. The only `Sleep()` in
+the image, `Sleep(5)` in `0x44E570`, never reaches the tick.
 
 So the tick is not driven by a frame loop at a fixed rate. The real pacing is a
 set of internal timers:
 
 | Timer | Interval |
-|---|---|
 | clock | `owner + 8`, delta clamped to 1000 ms |
 | keepalive | 4000 ms |
 | full sync | 60000 ms |
