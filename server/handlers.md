@@ -200,13 +200,33 @@ update `0x90`.
 Calls `0x4C4E20`, which places a dropped-item entity in front of the player
 and sends `0x90`.
 
-### `0x93`: select hotbar slot
+### `0x93`: select hotbar slot — or engage an NPC, disputed
 
 | Offset | Size | Meaning |
 |---|---|---|
 | 4 | 1 | slot, must be below 10 |
 
-Calls `0x4C5450`, which updates the player's active hand state.
+The published reading is that this calls `0x4C5450`, which updates the player's
+active hand state.
+
+**A later pass reads the same packet id as an NPC interaction.** It reports the
+dispatcher case `0x93` reaching owner vtable slot `+0xB8` = `0x4C5480`, which
+resolves the player, requires non-zero HP, and calls the target's vtable `+0x9C`
+= `0x494AB0` — the conversation or mount entry point.
+
+The two readings name different callees, `0x4C5450` and `0x4C5480`, which are 48
+bytes apart, so this may be two adjacent functions or a misread of one. Packet
+`0x94` is separately established as reaching `0x4C5480`. **Do not build on either
+reading of `0x93` until the two are reconciled.** See
+[`../game/dialogue.md`](../game/dialogue.md) for the parallel dispute over
+`0x494AB0` itself.
+
+### `0x94`: engage a creature
+
+Reaches `0x4C5480`, which calls the target's vtable `+0x9C` = `0x494AB0` after a
+proximity gate. The label on that function is disputed between "mount" and "talk
+to NPC"; both readings agree on the state changes. See
+[`../game/dialogue.md`](../game/dialogue.md).
 
 ### `0x97`: player join
 

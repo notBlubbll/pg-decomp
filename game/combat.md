@@ -217,11 +217,12 @@ name gate is `0x47A800`, matching at most 16 bytes at quest `+0x60`.
 
 **Who emits `0xB7`.** Exactly one call site exists, in the server dump,
 through owner vtable slot `+0x164` inside `0x4014C0`. That function requires
-**Who emits `0xB7`.** Owner vtable slot `+0x164` is `0x4A2630`, called by the
-entity-detail serializer `0x4016B0`. It is not the same slot as owner vtable
-`+0xD0` — that is `0x4C29C0`, which places an "Untitled" blueprint and does not
-send `0xB7`. An earlier note that `0x4014C0` hands a byte to `+0xD0` is
-superseded.
+**Who emits `0xB7`.** `0xB7` is the **dialogue** packet, not a quest packet — an
+earlier note here filed it under quests, which was a misfiling. Its builder is
+world vtable slot `+0x164` = `0x4A2630`, called by the conversation emitter
+`0x4016B0`. It carries a node id at bytes 4 to 5, an available-reply bitmask at
+byte 6, and four reply value words at bytes 10 to 17. The full dialogue system is
+documented in [`dialogue.md`](dialogue.md).
 
 ### The quest event taxonomy
 

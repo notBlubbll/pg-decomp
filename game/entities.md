@@ -89,7 +89,18 @@ The `0x94` handler at `0x49E91D`:
 4. Runs a proximity gate at Monster vtable `+0x80` (`0x4C7A00`), which passes
    only within the entity's size plus 6.0 units.
 5. On success calls owner vtable `+0xBC` (`0x4C5480`), which calls Monster
-   vtable `+0x9C` = `0x494AB0`, the mount function.
+   vtable `+0x9C` = `0x494AB0`.
+
+**The label on `0x494AB0` is contested — see [`dialogue.md`](dialogue.md).** Two
+passes reached this function and called it different things. One read `+0x78` as
+a rider slot and `+0x7E = 0x0502` as a mounted state. The other read the body and
+found it resolves a *conversation* object through `0x4A5F30`, runs the emitter,
+plays a sound, and sets `+0x95 = 5` while talking. They agree on the function,
+the dispatcher `0x4C5480` and every state change, and disagree only on the
+semantics. The dialogue reading has stronger evidence because it found the
+conversation-resolution call. Treat `0x494AB0` as an "engage with this creature"
+entry point that branches on the action byte at packet offset 6, and do not build
+on either label until the `0x93` versus `0x94` difference is resolved.
 
 `0x494AB0` gates on the rider being a Player, on a cooldown query at Monster
 vtable `+0x12C`, and on the monster's `+0x7E` state. It then writes the rider

@@ -16,7 +16,7 @@ and no binaries.
 | [`server/`](server/) | Server function map: vtables, inbound handlers, outbound packets, auth flow, world sync |
 | [`client/`](client/) | Client function map and the client functions that match each server behaviour |
 | [`hooks/`](hooks/) | How to jump into `pgCore.dll`: addresses, calling conventions, patch points |
-| [`game/`](game/) | Terrain generation, entities and creatures, combat and crafting, save files and config |
+| [`game/`](game/) | Terrain generation, entities and creatures, combat and quests, dialogue and towns, save files and config |
 
 Start with [`protocol/overview.md`](protocol/overview.md) for the full
 connection sequence from login to world sync.
