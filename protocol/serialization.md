@@ -127,12 +127,52 @@ ring index and `0x7F`, with head and tail at `owner + 0x7BC4 + slot` and
 The frame is 6 bytes: an opcode, an uninitialised padding byte, the sequence, and
 the entity id. `0x8C` is chosen when `entity + 7` is zero, otherwise `0x8B`.
 
-**What `entity + 7` means is unresolved.** It is a single byte immediately after
-the `u16` id, and no writer was traced. The observed behaviour is only `0` for
-"gone" and non-zero for "removed or replaced".
+**`entity + 7` is a one-way "consumed or expired" latch, and both branches occur.**
+It is set by four writers that share an expire idiom: `0x402410`, `0x4557E0`, a
+function inside `0x467060`, and one before `0x469C10`. Each guards on `+7 == 0`,
+runs a `vtable + 0x2C` predicate, hands off through the manager singleton
+`DAT_0053938C`, and then sets `+7 = 1`.
+
+So a marked entity despawns as `0x8B` and an unmarked live one as `0x8C`. An
+earlier note here said the writer was unresolved; it is resolved, and the field is
+not a "was temporary or being recycled" marker as speculated.
 
 Note the id collision: `0x8C` is also the player-left broadcast built by
 `0x4A4810`. The client has to disambiguate by payload semantics.
+
+## The version arrays, resolved
+
+The dirty and watermark comparison in `0x4A1F20` was flagged ambiguous in one
+sub-path. It is now resolved from raw bytes:
+
+```
+0x4A20F2   cmp cl, al
+0x4A20F4   jb  0x4A21DA
+```
+
+That is an unsigned strict `watermark < tier`. When true, the pair is marked dirty
+and the watermark advances with saturation. When false — `watermark >= tier` — the
+builder emits one mode-2 delta, wraps the version byte, and resets the watermark
+to 0.
+
+## The `vtable + 0x10` tier ladder
+
+The snapshot builder reads the entity's current version through `vtable + 0x10`
+with a getter context. That slot resolves differently per class:
+
+| Class | `+0x10` | Returns |
+|---|---|---|
+| base Entity | `0x44D9A0` | **always 0** |
+| Creature | `0x455A70` | a distance tier |
+| Monster | `0x4941D0` | a distance tier |
+| Player | `0x4A8F10` | a distance tier |
+
+The tiers come from `0x4E7660`'s squared-distance thresholds — 1, 2, 4, 8, `0x10`,
+`0x20` — with a flat `0x20` override when `+0x4E` is set, and for a Monster also
+when `+0x95` is 6.
+
+**The base Entity implementation always returns 0**, so a plain entity that does
+not override the slot is never emitted into a snapshot.
 
 ## The operational hazard
 

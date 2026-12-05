@@ -214,10 +214,17 @@ else if (*(char *)((int)piVar17 + 0x4e) == '\0') {
 ```
 
 The player constructor clears both bytes at `+0x25`
-(`*(undefined2 *)(param_2 + 0x25) = 0;`). **No Player writer was found that
-sets `+0x25` non-zero**, so in the documented connect-and-play path a moving
-player is always sent on `0x06`, never `0x07`. The two other `+0x25` writes in
-the dump (`0x4AF590` and line 110717) are outside the Player update chain.
+(`*(undefined2 *)(param_2 + 0x25) = 0;`). **Channel `0x07` is unreachable in
+normal play, and that is now confirmed rather than assumed.**
+
+The writers of a non-zero `+0x25` are `FUN_00495530`, reachable only through
+`FUN_004967E0`, which is `Monster::vftable + 0xB8` — so they run on a *monster*,
+not on a player. `0x495530` itself has zero data references. The other candidates,
+`FUN_004AF590`, `FUN_00447BB0` and `FUN_00447C90`, sit in foreign vtables at
+`0x52A14C` and `0x526978`/`0x526994`, outside the Player vtable range
+`0x529DCC`..`0x529F38`.
+
+So a moving player is always sent on `0x06`, never `0x07`.
 
 Both links are marked unverified until those two writes are found.
 

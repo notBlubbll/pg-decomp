@@ -196,7 +196,7 @@ All the writers live in the tick `0x447AB0`, through the slot-keyed helper
 | `+0xC48D`, `+0xC48E` | the quantized aim yaw byte and pitch nibble |
 | `+0xC489`, `+0xC48A` | toggle latches |
 | `+0xC3DD` | a button debounced over 200 ticks |
-| `+0xC484`, `+0xC488` | **no writer found in the dump** |
+| `+0xC484`, `+0xC488` | momentary key latches |
 
 The camera position comes from a render-rig struct at `conn + 0x10`, reached
 through renderer vfuncs `+0x178`/`+0x17C` on `conn[0x523]`. Its angles are
@@ -207,13 +207,23 @@ smoothers at `+0xC43C`..`0xC440`. **No direct `camX`/`camZ` feed is visible**, s
 the world-sync camera fields are not what drives the local camera.
 
 Entity deltas flow through the dispatcher's case-9 batch into a per-entity
-`vtable + 0x14` parse. The smoothing scheme downstream is the
-`cur*t + prev*(1-t)` blend, but the client-side blend function was not found
-under the server offsets, so the interpolation parameter's source is unverified.
+`vtable + 0x14` parse, and they **snap-apply**. There is no client-side blend of
+the received world-sync packets: the staging block that cases 5 to 8 write has
+**zero readers** anywhere in `pgCore.dll`, confirmed by exhaustive constant, index
+and alias searches.
 
-The dispatcher's cases 5 through 8 only stage their payload into a snapshot
-block at `ECX + 0x654`..`0x678`; no reader of that block was found in the
-decompilation.
+An earlier version of this page described the `cur*t + prev*(1-t)` interpolation as
+the scheme that smooths received entity movement. That was wrong. The blend exists,
+but it belongs to **local prediction** in `0x456940`, which runs at
+`t = 0.025 / maxAxisDist` per tick and does **not** extrapolate past the last
+received position. Remote entities are not smoothed on the client at all — they
+snap to each server update.
+
+The dispatcher's cases 5 through 8 stage their payload into a snapshot block at
+`ECX + 0x654`: an id pair at `+0x654`, a 12-bit float at `+0x658`, packed
+coordinates at `+0x660`/`+0x668`, and for case 8 a full eight-dword byteswapped
+resync with light divided by 255 at `+0x674`, plus a quality counter that moves by
+±1. Nothing reads that block.
 
 | Server function | Client counterpart |
 |---|---|
