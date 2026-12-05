@@ -116,10 +116,16 @@ then, per entity:
 
 | First two bytes | Meaning | Sent by |
 |---|---|---|
+| `0A 02` | kicked by an admin; the player name follows at offset 2 | `0x49D570` |
 | `0A 03` | refused because of a ban | `0x49F8F0` |
 | `0A 04` | server shutting down | `0x49DDD0` |
 | `0A 05` | could not authenticate | `0x49DBA0` |
-| `0A 06` | took too long | `0x4A0310` |
+| `0A 06` | took too long, 120 s past the deadline | `0x4A0310` |
+
+**Only bytes 0 and 1 are ever written.** The remaining 17 bytes are uninitialized — the
+sender's raw store is a single fused word write such as
+`mov word ptr [esp+0x64], 0x40A`. The client reads only byte 1, plus the name at
+offset 2 for the `0A 02` kick subtype, so the rest is unobservable.
 
 ## Confirmed layouts
 

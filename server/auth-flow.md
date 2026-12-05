@@ -111,13 +111,33 @@ byte at `owner + 0x8008` gates only the LAN broadcast reply. See
 
 ## Summary of disconnect packets (19 bytes)
 
-| First two bytes | Meaning |
-|---|---|
-| `0A 03` | refused because of a ban |
-| `0A 04` | server shutting down |
-| `0A 05` | could not authenticate |
-| `0A 06` | took too long |
+| First two bytes | Meaning | Sent by |
+|---|---|---|
+| `0A 02` | kicked by an admin, followed by the player name at offset 2 | `0x49D570` |
+| `0A 03` | refused because of a ban | `0x49F8F0` |
+| `0A 04` | server shutting down | `0x49DDD0` |
+| `0A 05` | could not authenticate | `0x49DBA0` |
+| `0A 06` | took too long; fires 120 s past the per-slot deadline | `0x4A0310` |
+
+**Only bytes 0 and 1 are ever written.** The remaining 17 bytes of the 19-byte
+datagram are never initialized by any sender — the raw store is a single fused word
+write such as `mov word ptr [esp+0x64], 0x40A`. An earlier note that tried to give a
+layout for the rest was reading a Ghidra esp-tracking artifact, not real fields.
+
+There is nothing here to get wrong in a replacement server: send the two bytes, pad
+to 19 if you want to match the length, and do not bother filling the rest. The client
+reads only byte 1, plus the name at offset 2 for the `0A 02` kick subtype.
 
 ## Client side
+
+The client's dispatcher is `0x524B70`.
+
+**Refusals** arrive as packet ID `0x01` with byte `[1] == 0`. The reason byte is mapped
+`0x01` to `1` and every other value to `0`, then handed to the notify function at
+vtable `+0x20`. **The slot byte is never checked**, so a refusal does not need to
+carry a valid slot.
+
+**Disconnect notices** (`0x0A`) are handled by `0x526BF0`, which requires a length
+above 18 and reads only byte `[1]`, plus the name at offset 2 for subtype 2.
 
 The client's matching logic is in [`../client/login.md`](../client/login.md).
