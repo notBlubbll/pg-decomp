@@ -145,8 +145,60 @@ state 3, clears a `0x1D` by 7 buffer through the object's vtable `+0xC0` (a
 30-item inventory sync), broadcasts through world vtable `+0x160`, and sends the
 per-slot packet through world vtable `+0x14C`.
 
-A second subclass exists: `CrashSiteManager` (`0x440630`, 3014 bytes), with its
-own 13-entry dialogue tree using node ids 4, 5, 8, `0xB` and `0xC`.
+## The four manager subclasses
+
+**An earlier version of this page said four separate classes carry the name
+`Conversation`. That is wrong.** These are four *managers* that implement the
+Conversation interface through a second vtable:
+
+| Type | Class | Size | Constructor |
+|---|---|---|---|
+| `0x20` | `DungeonManager` | 0xA4 | `0x466990` |
+| `0x23` | `TownManager` | 0x248 | `0x4E4CF0` |
+| `0x32` | `WildlifeManager` | 0x48 | `0x4E8F20` |
+| `0x37` | `CrashSiteManager` | 0x44 | `0x440630` |
+
+**Each carries two vtables**: a 53-slot primary at `+0x00`, and a 3-slot
+Conversation interface at `+0x10`. The interface vtables are `0x527004`,
+`0x52B17C`, `0x52B264` and `0x52686C` respectively.
+
+Only `TownManager` and `CrashSiteManager` override the two conversation callbacks.
+`DungeonManager` and `WildlifeManager` keep the base defaults and build **zero**
+entries — they are managers that happen to satisfy the interface, not dialogue
+carriers.
+
+**Correction to the TownManager hooks.** Its overridden callbacks are `0x4E62A0`
+and `0x4E6860`, not `0x4E4CC0` and `0x401C30` as an earlier pass reported.
+
+### CrashSiteManager
+
+`0x440630` (3014 bytes) builds **28** entries, not 13 — nodes `0x00` through
+`0x37`. Action bytes 1 to 5 feed the hook `0x441310`, and replies carrying gate
+flag `0x03` with values 46, 47 or 49 route through `0x441690`.
+
+An earlier note here said 13 entries with node ids 4, 5, 8, `0xB` and `0xC`. That
+count and those ids were both wrong.
+
+### What triggers each one
+
+These are structure and cell emitters, not packet-driven:
+
+| Manager | Emitter |
+|---|---|
+| `CrashSiteManager` | `0x43FEA0`, the alternative to a campsite |
+| `WildlifeManager` | `0x4EA500`, gated on the bitmask at `DAT_00536E00` plus the place-check `0x42AE80`, then spawns N creatures |
+| `DungeonManager` | `0x458F20`, once, at the footprint centre cell |
+
+The factory route `0x4F2860` → `0x46ABF0` also constructs them.
+
+### The DungeonManager's extra state
+
+Decoded through its serializer `0x466BD0` and destructor `0x466A70`. Beyond the
+base Conversation layout, the 0xA4-byte object holds three positioned refcounted
+children at `+0x3C`..`+0x44`, eight persisted dwords at `+0x48`..`+0x64`, a scalar
+block at `+0x68`..`+0x90` (where `+0x7C` is a record count and `+0x7A` is seeded
+to 1), an owned item-record array at `+0x94`, and two `n*16` masks at `+0x98` and
+`+0x9C`.
 
 ## An unresolved conflict on `0x494AB0`
 

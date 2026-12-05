@@ -31,10 +31,10 @@ against the `::vftable` inventory of both dumps:
 | 0x1D | 0x20 | `0x48E170` | `Lever` |
 | 0x1E | 0x20 | `0x4B9C20` | `PushButton` |
 | 0x1F | 0x24 | `0x4B43F0` | `PressurePlate` |
-| 0x20 | 0xA4 | `0x466990` | `Conversation` |
+| 0x20 | 0xA4 | `0x466990` | `DungeonManager` |
 | 0x21 | 0x28 | `0x4B97E0` | `ProjectileTrap` |
 | 0x22 | 0x28 | `0x402780` | `BeamTrap` |
-| 0x23 | 0x248 | `0x4E4CF0` | `Conversation` |
+| 0x23 | 0x248 | `0x4E4CF0` | `TownManager` |
 | 0x24 | 0x20 | `0x4552E0` | `Door` |
 | 0x25 | 0x24 | `0x44E730` | `DisappearingPlatform` |
 | 0x26 | 0x5C | `0x49B9E0` | `MovingPlatform` |
@@ -45,20 +45,22 @@ against the `::vftable` inventory of both dumps:
 | 0x2C | 0x64 | `0x4C7DA0` | `RockProjectile` |
 | 0x2D | 0x64 | `0x4C7DA0` | `PomesorProjectile` |
 | 0x31 | 0xDC | `0x4AE720` | `Pomesor` |
-| 0x32 | 0x48 | `0x4E8F20` | `Conversation` |
+| 0x32 | 0x48 | `0x4E8F20` | `WildlifeManager` |
 | 0x33 | 0x68 | `0x4A7180` | `PeekEye` |
 | 0x34 | 0x24 | `0x4C80B0` | `SpikeTrap` |
 | 0x35 | 0x28 | `0x447860` | `CrushBlock` |
 | 0x36 | 0x24 | `0x478D60` | `PatternFrame` |
-| 0x37 | 0x44 | `0x440630` | `Conversation` |
+| 0x37 | 0x44 | `0x440630` | `CrashSiteManager` |
 | 0x38 | 0x48 | `0x479A10` | `PomesorZone` |
 
 Missing ids — 6, 8, `0x0E`–`0x11`, `0x2B`, `0x2E`–`0x30` and anything above
 `0x38` — return null.
 
-Four separate classes carry the name `Conversation`: types `0x20` (0xA4 bytes),
-`0x23` (0x248, the TownManager), `0x32` (0x48) and `0x37` (0x44). They are
-distinct classes, not one type with different sizes.
+Four of these — `DungeonManager`, `TownManager`, `WildlifeManager` and
+`CrashSiteManager` — carry **two** vtables: a 53-slot primary at `+0x00` and a
+3-slot Conversation interface at `+0x10`. Only Town and CrashSite override the two
+conversation callbacks; Dungeon and Wildlife keep the base defaults and build zero
+entries. See [`dialogue.md`](dialogue.md).
 
 ## Mounting — there is no vehicle
 
