@@ -79,11 +79,17 @@ that sea level was 48 is wrong.
 density function, not a heightmap extruded into layers.
 
 - The field is filled from three 16-octave 3D density noises.
-- A cave carve pass subtracts `32` — **this value is unconfirmed** and is the one
-  remaining constant in the generator that has not been verified against the code.
-  It uses its own 2D and 3D noise inputs.
-- Water is placed where the fill is below a threshold; a flag byte is written
-  on surface cells.
+- A cave carve pass subtracts **exactly 32.0**, confirmed from raw bytes. It is the
+  IEEE-754 double `0x4040000000000000`, held resident in x87 `st(2)` for the whole
+  loop and applied by `fsub st(2)` at `0x4CBE94`. The constant is loaded from
+  `.rdata` VA `0x52B660` and is never recomputed, so it cannot drift.
+- The carve runs on **pass 2 only**, unconditionally, over all 9×9×17 = 1377 cells
+  with no inner guard — every cell is shifted. Port it as
+  `(float)((double)x - 32.0)`, because the operand is loaded as a single while the
+  constant is a double and the subtraction runs at 80-bit extended precision.
+- Water is placed where the fill is below a threshold; see
+  [The fill thresholds](#the-fill-thresholds) below, which resolves that into four
+  stacked conditions rather than one.
 
 The block id for an ordinary solid cell is **not** chosen here by a formula — see
 [Base block selection](#base-block-selection) below. It is a six-entry table keyed
@@ -252,11 +258,25 @@ The two operands are both 0..15 counters, and the split is a vertical Y test:
 - `local_f3b4` is the **within-cell sub-index**, from `local_f3d8`, which steps
   the innermost 17-entry axis and is the 1/16 interpolation fraction.
 
-The rule is `packed_Y >= 0x5C → id 2, else id 1`. Raw bytes confirm both the
-constant and the polarity: `83 f8 5c` + `0f 9d` (`cmp eax,0x5c; setge`) at
-VA `4CC2C1`, then `push 2` / `push 1` at the emit. Note the decompiled
-multiplier reads `*4` while the raw code shifts by 16 and adds `2*ebx`; use the
-raw form if you need bit-exact reproduction.
+The rule is `plane * 16 + subIndex >= 0x5C`, giving id 2, else id 1.
+
+**The decompiled formula was wrong and is corrected here.** Ghidra rendered the
+operand as `local_f3b4 + local_f3fc * 4`. The raw instruction sequence is:
+
+```
+004CC350  mov eax, [ebp-0xF3F8]
+004CC363  shl eax, 4
+004CC366  add eax, [ebp-0xF3B0]
+004CC36E  cmp eax, 0x5c
+004CC371  setge byte [ebp-0xF3A9]
+```
+
+So it is a left shift by 4 — a multiply by 16 — plus the sub-index, with no `2*ebx`
+term at all. The threshold `0x5C` is 92.
+
+The *stored* packed Y is a different expression again:
+`(u16)(local_f3be + 16*local_f3c8 + word[local_f3d8] + word[base])`, where `base`
+starts at `0x7F0` and decrements by one per pass.
 
 ## Permutation shuffle range
 
@@ -532,6 +552,88 @@ per-**structure-cell** entries rather than per-world-chunk biome data.
 The earlier note that these were "computed from the chunk coordinate" was too
 simple: the coordinate is only the cache key, and the content comes from a
 structure record.
+
+## The fill thresholds
+
+The docs described water as placed "where the fill is below a threshold", without
+naming it. There is **no single water-level constant**. It resolves into four stacked
+conditions, all verified in raw bytes.
+
+**Gate 1 — chunk-level enable.** `local_f3ce` is set when any of the 81 cells has
+material weight `[+4] > -0.999`, compared as a **double**. When no cell qualifies, the
+whole fill block is skipped.
+
+**Gate 2 — per-cell bitmask.** Built by an 8×8 nest of 64 calls to `0x4CCF30`, with
+the threshold `-0.999` passed as a **float** in the seventh argument slot. This is the
+same decimal as Gate 1 but a different precision and a different role — a
+reimplementation must not collapse them.
+
+**Gate 3 and the fill.** Per record, the loop fills upward while
+`(u16)y < 0x84D`, that is **2125**, using an unsigned 16-bit compare. It writes block
+id **1**, and writes the flag byte **`0x80` only on the row where `y == 0x84C`**, that
+is 2124.
+
+**Loop B — the companion fill.** Same bounds and same flag rule, but writes block id
+**0** instead, with no mask.
+
+### A labelling caveat
+
+`0x416AB0` writes the id into the block record at byte +8 and the flag into +0x4E or
++0x51. So loop A writes id 1 and loop B writes id 0.
+
+**The label "water" for this fill is not confirmed.** The block registry maps id 1 to
+the name **"grass"**, while an earlier pass labelled this fill "water" on the strength
+of the `0x80` flag and the id choice. The numeric facts above are certain; the label
+is an inference and may be wrong. If a fluid system exists it is elsewhere — the
+geysers `0x0D` and `0x0E` are feature-emitter ids and are never written by this column
+fill.
+
+Treat this as "the id-1 fill with a `0x80` flag at y 2124", and do not assume it is
+water until something names it.
+
+## The complete constant table
+
+Every float constant in the generator is reachable only through `.rdata`, because the
+function is entirely x87 — there is not one SSE opcode in its 5608 bytes. That makes
+the enumeration exhaustive. Nine distinct pool slots:
+
+| VA | Value | Type | Controls |
+|---|---|---|---|
+| `0x52B660` | **32.0** | double | the cave carve shift |
+| `0x52B6E0` | **0.0625** | double | vertical interpolation fraction across the 17-step column |
+| `0x52B708` | **0.125** | double | extra-surface noise scale, `v = v*0.125 + base` |
+| `0x52B5C0` | **2.0** | float | `scaleX = scaleY` for the extra-surface 2D noise |
+| `0x52BD44` | **0.001** | float | material weight `[+3] > 0.001` enables the cave volume and pass 1 |
+| `0x52BE28` | **-0.999** | double | material weight `[+4] > -0.999` enables the `0x1A` overlay and the id-1 fill |
+| `0x52BE24` | **-0.999000013** | float | the occupancy threshold of the mask build |
+| `0x52B554` | **0.5** | float | chunk mask bits, positive side |
+| `0x52BB50` | **-0.5** | float | chunk mask bits, negative side |
+
+The output-affecting integers:
+
+| Value | Controls |
+|---|---|
+| `{1, 6, 0x33, 0x1B, 0x34, 0x1A}` | the six-entry base block table |
+| `0x84C` (2124) | top-Y bound in the sub-volume headers, and the row where the flag becomes `0x80` |
+| `0x84D` (2125) | the fill ceiling, `y < 0x84D` |
+| `0x5C` (92) | the 1-versus-2 surface split |
+| `0x7F0` (2032) | packed-Y base, decremented by one per pass |
+| `0xFF` | the final sky or cap id |
+| `0x1E` | the pass-1 cave-material id |
+| `0x1A` | the extra-surface overlay id |
+| `0x80` | the fill flag byte |
+| `0x1000` | guard on every packed-Y and min-max write |
+| `9, 9, 17` | field dimensions and the cell grid |
+| `8` | the 8×8 mask grid; border cells are excluded |
+| `0x10` | only the first 16 cells contribute chunk-mask bits |
+
+### A note on the function's reported size
+
+Ghidra reports `0x4CB930` as 5430 bytes. **It under-reports.** A clean linear sweep
+runs to a real epilogue at `0x4CCF0E`, giving a span of `0x15E8` = **5608 bytes**.
+
+The difference matters: the final `0xFF` cap emit lives at `0x4CCE09`, **past** the
+reported size. Any audit bounded by `size=5430` silently misses the tail.
 
 ## Landmarks and structures
 
