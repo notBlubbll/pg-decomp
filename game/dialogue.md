@@ -200,24 +200,22 @@ block at `+0x68`..`+0x90` (where `+0x7C` is a record count and `+0x7A` is seeded
 to 1), an owned item-record array at `+0x94`, and two `n*16` masks at `+0x98` and
 `+0x9C`.
 
-## An unresolved conflict on `0x494AB0`
+## `0x494AB0` is resolved: a conversation-menu opener
 
-Two separate passes reached the same function, `0x494AB0`, and labelled it
-differently. This is recorded rather than silently resolved.
+**The conflict is settled, and the "mount" reading is retracted.** `0x494AB0` is a
+single interaction and conversation-menu opener. It resolves a pair through
+`0x4A5F30`, emits packet `0xB7` through the emitter `0x4016B0`, sets `+0x78`,
+`+0x7E = 0x0502` and `+0x95`, and broadcasts `0x8D` with tag `0x4F`.
 
-- The **mount** reading: packet `0x94` is a mount request, which reaches
-  `0x4C5480`, which calls the entity's vtable `+0x9C` = `0x494AB0`. That agent
-  read `+0x78` as a rider slot and `+0x7E = 0x0502` as a mounted state.
-- The **dialogue** reading: packet `0x93` reaches the same `0x4C5480` and the
-  same `vtable +0x9C` = `0x494AB0`. That agent read the body and found it
-  resolves a conversation object through `0x4A5F30`, runs the emitter, plays
-  sound 79, and sets `+0x95 = 5` while talking.
+**The action byte at packet offset 6 is forwarded but never read.** The function is
+`ret 8` with zero references to `[ebp+0xc]`, so it does not branch on it. Any earlier
+suggestion that it chooses between mount and talk by that byte was wrong — there is
+no branch.
 
-Both readings agree on the function, on the entry dispatcher `0x4C5480`, and on
-the exact state changes — `+0x78`, `+0x7E = 0x0502`, and a broadcast. They
-disagree only on the semantic label. The dialogue reading has the stronger
-evidence, because it read the body and found the conversation resolution call,
-which the mount reading did not account for. But packet `0x94` versus `0x93` and
-the action byte at packet offset 6 are still unexplained, so treat `0x494AB0` as
-an "engage with this creature" entry point whose behaviour branches on the action
-byte, and confirm before building on either label.
+Packet `0x93` never reaches `0x494AB0` at all. It calls owner vtable `+0xB8` =
+`0x4C5450`, a distinct 38-byte hotbar-slot selector. Packet `0x94` uses `+0xBC` =
+`0x4C5480`. Two adjacent functions, not a misread.
+
+**There is no mount system in this game.** The rider-slot and dismount labels were
+inferences from field names, not readings of behaviour, and they are now withdrawn.
+See [`../game/entities.md`](../game/entities.md).

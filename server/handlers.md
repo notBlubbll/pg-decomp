@@ -213,33 +213,29 @@ update `0x90`.
 Calls `0x4C4E20`, which places a dropped-item entity in front of the player
 and sends `0x90`.
 
-### `0x93`: select hotbar slot — or engage an NPC, disputed
+### `0x93`: select the active hotbar slot
 
 | Offset | Size | Meaning |
 |---|---|---|
 | 4 | 1 | slot, must be below 10 |
 
-The published reading is that this calls `0x4C5450`, which updates the player's
-active hand state.
+Calls owner vtable `+0xB8` = `0x4C5450`, a distinct 38-byte hotbar-slot selector. It
+bounds-checks with `cmp al, 9 / ja` and forwards to `0x4ACC20`.
 
-**A later pass reads the same packet id as an NPC interaction.** It reports the
-dispatcher case `0x93` reaching owner vtable slot `+0xB8` = `0x4C5480`, which
-resolves the player, requires non-zero HP, and calls the target's vtable `+0x9C`
-= `0x494AB0` — the conversation or mount entry point.
+**An earlier note flagged this as disputed**, reading `0x93` as an NPC interaction
+that reached `0x494AB0`. That was wrong. `0x93` and `0x94` call two adjacent but
+distinct owner vtable slots — `+0xB8` and `+0xBC` — and `0x93` never reaches
+`0x494AB0`. The hotbar reading in this page was correct all along.
 
-The two readings name different callees, `0x4C5450` and `0x4C5480`, which are 48
-bytes apart, so this may be two adjacent functions or a misread of one. Packet
-`0x94` is separately established as reaching `0x4C5480`. **Do not build on either
-reading of `0x93` until the two are reconciled.** See
-[`../game/dialogue.md`](../game/dialogue.md) for the parallel dispute over
-`0x494AB0` itself.
+### `0x94`: open a conversation on a creature
 
-### `0x94`: engage a creature
+Reaches `0x4C5480` through owner vtable `+0xBC`, then the entity's `vtable + 0x9C` =
+`0x494AB0`, which resolves a conversation pair, emits packet `0xB7`, and sets the
+creature's conversation state.
 
-Reaches `0x4C5480`, which calls the target's vtable `+0x9C` = `0x494AB0` after a
-proximity gate. The label on that function is disputed between "mount" and "talk
-to NPC"; both readings agree on the state changes. See
-[`../game/dialogue.md`](../game/dialogue.md).
+**There is no mount system.** An earlier version of this page described `0x94` as a
+mount request with a rider slot and a dismount. That reading is retracted — see
+[`../game/entities.md`](../game/entities.md) under "Engaging a creature".
 
 ### `0x97`: player join
 

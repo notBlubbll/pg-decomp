@@ -62,75 +62,77 @@ Four of these — `DungeonManager`, `TownManager`, `WildlifeManager` and
 conversation callbacks; Dungeon and Wildlife keep the base defaults and build zero
 entries. See [`dialogue.md`](dialogue.md).
 
-## Mounting — there is no vehicle
+## Engaging a creature — there is no mount and no vehicle
 
-**There is no class named `Vehicle`, and no vehicle branch in the factory.** An
-earlier note that item type `0x8C` is a "vehicle" was a conflation of two
-systems:
+**There is no class named `Vehicle`, no vehicle branch in the factory, and no mount
+system at all.** An earlier note here described a mount sequence with a rider slot,
+a dismount packet and mounted movement. **That entire reading is retracted.** It came
+from labelling `0x494AB0` a "mount" function, and the label is now refuted.
+
+What actually exists:
 
 - **Type `0x8C` is the blueprint or pattern item.** Its placement path is packet
   `0xB0` through owner vtable `+0xD0` (`0x4C29C0`), which requires the held item
   type to be `0x8C`, reads the pattern id from byte 2, and allocates a
   `PatternMetadata` of 0x5C bytes directly rather than through the factory.
-- **A "mount" rides a Monster.** Packet `0x94` is the mount request; `0xB8` is
-  the dismount; `0xB9` is a rider action. The player object stores nothing about
-  it — all mount state lives on the Monster.
+- **Packet `0x94` opens a conversation menu** on a creature. There is no riding.
 
-### Mount sequence
+### The `0x94` path
 
-The `0x94` handler at `0x49E91D`:
+The handler at `0x49E91D`:
 
 1. Gets the world through owner vtable `+0x4C`, which is `0x4C0E90` — a pure
    world getter. This settles the "unverified `+0x4C` setter" left open earlier.
 2. Gets the player through owner vtable `+0x5C` and clears three per-connection
-   targeting fields at `conn + slot*2 + 0x2A10`, `conn + slot*4 + 0x2A90` and
+   fields at `conn + slot*2 + 0x2A10`, `conn + slot*4 + 0x2A90` and
    `conn + slot + 0x2B90`.
 3. Looks the entity up by the `u16` at packet offset 4 through `0x4FB740`, using
-   a 128-entry cache at `world + 0x188 + (id & 0x7F)*4` and scanning 64 per-slot
-   lists.
+    a 128-entry cache at `world + 0x188 + (id & 0x7F)*4` and scanning 64 per-slot
+    lists.
 4. Runs a proximity gate at Monster vtable `+0x80` (`0x4C7A00`), which passes
-   only within the entity's size plus 6.0 units.
+    only within the entity's size plus 6.0 units.
 5. On success calls owner vtable `+0xBC` (`0x4C5480`), which calls Monster
    vtable `+0x9C` = `0x494AB0`.
 
-**The label on `0x494AB0` is contested — see [`dialogue.md`](dialogue.md).** Two
-passes reached this function and called it different things. One read `+0x78` as
-a rider slot and `+0x7E = 0x0502` as a mounted state. The other read the body and
-found it resolves a *conversation* object through `0x4A5F30`, runs the emitter,
-plays a sound, and sets `+0x95 = 5` while talking. They agree on the function,
-the dispatcher `0x4C5480` and every state change, and disagree only on the
-semantics. The dialogue reading has stronger evidence because it found the
-conversation-resolution call. Treat `0x494AB0` as an "engage with this creature"
-entry point that branches on the action byte at packet offset 6, and do not build
-on either label until the `0x93` versus `0x94` difference is resolved.
+### `0x494AB0` is a conversation-menu opener
 
-`0x494AB0` gates on the rider being a Player, on a cooldown query at Monster
-vtable `+0x12C`, and on the monster's `+0x7E` state. It then writes the rider
-slot into `monster + 0x78`, sets `+0x7E` to `0x0502`, sends `0xB7` to the rider
-and `0x8D` as a broadcast, and performs **no player-side write and no
-reparenting**.
+Resolved by reading the body: it resolves a pair through `0x4A5F30`, emits packet
+`0xB7` through the emitter `0x4016B0`, sets `+0x78`, `+0x7E = 0x0502` and `+0x95`,
+and broadcasts `0x8D` with tag `0x4F`.
 
-### Mounted movement
+**The action byte at packet offset 6 is forwarded but never read.** The function is
+`ret 8` and has zero references to `[ebp+0xc]`, so it does not branch on it. Any
+earlier suggestion that `0x494AB0` branches on that byte to choose between mount and
+talk was wrong — there is no branch.
 
-A mounted Monster uses the same physics tick `0x498920` and the same net-move
-setter `0x4986C0` as any other monster, and broadcasts through vtable `+0xF0`.
-But **no caller of `0x4986C0` exists anywhere in the dump**, and the movement
-handler `0xBC` has no mount branch, so how saddle commands reach movement is
-unverified.
+`0x494AB0` also gates on the target being a Player, on a cooldown query at Monster
+vtable `+0x12C`, and on the creature's `+0x7E` state.
 
-### Mount state on the Monster
+### Packet `0x93` is unrelated
+
+`0x93` (`case -0x6d`) calls owner vtable `+0xB8` = `0x4C5450`, a distinct 38-byte
+**hotbar-slot selector** that bounds-checks with `cmp al, 9 / ja` and forwards to
+`0x4ACC20`. It never reaches `0x494AB0`.
+
+`0x94` (`case -0x6c`) uses `+0xBC` = `0x4C5480`. These are two adjacent but distinct
+functions, not a misread of one another.
+
+### The creature fields, relabelled
+
+The offsets are real; only the earlier labels were wrong.
 
 | Offset | Field |
 |---|---|
-| `+0x78` | rider player slot |
-| `+0x7A`, `+0x7C` | an option index pair |
-| `+0x7E` | `0x0502` while mounted, `0x140C` when the dismount completes |
-| `+0x7F` | state byte |
+| `+0x78` | the interacting player's id |
+| `+0x7A`, `+0x7C` | current node index and state byte, for the conversation |
+| `+0x7E` | status word; `0x0502` while a conversation is open, `0x140C` when it ends |
+| `+0x7F` | AI state byte |
 | `+0x80` | proximity gate implementation |
-| `+0x95` | mode byte |
+| `+0x95` | mode byte, 5 while talking |
 
-Dismount clears `+0x7A`, `+0x78` and `+0x95`, sets `+0x7E` to `0x140C`, and
-broadcasts `0x8D`.
+Closing a conversation clears `+0x7A`, `+0x78` and `+0x95`, sets `+0x7E` to
+`0x140C`, and broadcasts `0x8D`. See [`dialogue.md`](dialogue.md) for the full
+conversation system.
 
 ## Base fields
 
