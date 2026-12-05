@@ -302,28 +302,65 @@ decompiled handler.
 
 ## Console commands
 
-These come from the tokenizer for packet `0x87` and the interpreter at
-`0x49D570`. Admin gate: the console slot check at `0x49E020` returns true only
-for slot `-1`, so it is console-only.
+Chat text arrives on packet `0x87` and goes through the tokenizer `0x4A6290`,
+then the interpreter `0x49D570`. **The tokenizer splits on space only.** Quotes
+are stripped everywhere, there are 8 argument slots of 128 bytes each, an
+over-long word spills into further argument slots, an unterminated quote
+discards that argument, and garbage after a closing quote **drops the whole
+command silently**.
 
-| Command | Admin gate | Effect |
+The admin gate is `0x49E020`, which is owner vtable slot `+0x16C` and returns
+`slot == -1`. Only the stdin console path passes −1, so **no in-game player can
+ever pass it** — with one exception noted under `giveitems`.
+
+Everything `0x49D570` does not handle falls through to the extended interpreter
+`0x4BFCE0` at a single call site.
+
+| Command | Gate | Effect |
 |---|---|---|
 | `nopassword` | console | clears the password flag, prints a message |
 | `password <pw>` | console | stores up to 20 characters, sets the flag |
 | `visiblelan 0\|1` | console | writes the LAN flag |
-| `kick <name>` | any slot | finds the player case-insensitively, sends a 2-byte kick, runs player-left, prints a message |
-| `say <text>` | any slot | prefixes `Server: ` from the console or `%s: ` from a player and broadcasts |
+| `kick <name>` | console | finds the player case-insensitively, sends a 2-byte kick, runs player-left, prints a message |
+| `say <text>` | **ungated** | prefixes `Server: ` from the console or `%s: ` from a player and broadcasts |
 | `listplayers` | console | lists the connected names |
-| `save` | — | |
-| `exit`, `quit`, `stop` | console | stops the server |
-| `threaddebug` | — | |
-| `blueprint`, `pattern` | any slot | |
-| `nav add <name>`, `nav remove <n>` | any slot | `nav add` stores a 32-byte name plus the player position in a 64-entry waypoint list at `player + 0x2FC`; `nav remove` zeroes one record. See [`saves.md`](saves.md) |
-| `quest <id>`, `cancelquest` | any slot | |
-| `giveitems` | any slot | |
+| `save` | console and world | calls `0x4EF480` and logs; the log format string was not recovered |
+| `exit`, `quit`, `stop`, `shutdown` | console | four distinct strings sharing one handler that does nothing when not console |
+| `threaddebug` | console | |
+| `blueprint <name>`, `blueprint erase` | any slot | |
+| `pattern <name>` | any slot | |
+| `nav add <name>`, `nav remove <n>` | any slot | `nav add` stores a 32-byte name plus the player position in the 64-entry waypoint list at `player + 0x2FC`; `nav remove` zeroes one record. See [`saves.md`](saves.md) |
+| `quest <id>`, `quest none`, `cancelquest` | any slot | |
+| `giveitems` | **name whitelist** | takes no arguments |
 | `respawn` | any slot | |
-| `warp` | any slot | |
-| a move command | any slot | writes two floats to the player |
+| `warp <name> <target>` | any slot | see below |
+
+**A `move` command does not exist.** An earlier table listed one; there are zero
+`"move"` literals anywhere in the dump, so that row was wrong.
+
+### `giveitems`
+
+Takes no arguments and admits the names `Blubbll`, `Admin` and the empty string
+from chat — which is the one way an in-game player can reach a gated path. It
+grants five fixed items of type `0x03` with subtypes `0x1D` through `0x21`, then
+syncs the inventory.
+
+### `warp`
+
+`warp <name> <target>` queries a radius of **16.0** — a constant at
+`0x52B5B4`, verified — streams the entities within range through the cell
+enumerator, and selects the **farthest** entity whose byte at `+0x1D` equals 2.
+
+The maximum-selection is proven at machine-code level rather than read off the
+decompiler: the `fcomp`, `test ah,5` and `jp` instructions decode as a max, not
+an artifact. It then **renames that entity** to `<target>` through
+`0x47A530` writing at `best + 0x24`, and registers or refreshes a 0x48-byte
+named-destination record in the world list at `world + 0x4C0` via `0x4EEE80`.
+
+So `warp` does not move the player. It picks a distant entity, renames it to the
+requested name, and records it as a destination. The `/2 +` operands that looked
+like distances in an earlier reading are extent outputs of the entity's
+`vtable + 0xC0`, not distances at all.
 
 `save`, `exit`, `quit`, `stop`, `threaddebug`, `blueprint`, `pattern`, the nav
 commands, quest, giveitems, respawn, warp and the move command are all handled
