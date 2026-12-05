@@ -429,11 +429,99 @@ that the buckets are 4, 8, `0x10` and `0x20` was wrong.
 
 ## Items
 
-Records are 7 bytes. Byte 0 is the item type; the other six are attributes
-that functions copy without interpreting. Item lookups go through `0x4FB740`,
-which checks a cache slot keyed by a byte, then scans every connected slot's
-inventory for an id match, hiding an object with `+7 != 0` when its second
-argument is non-zero.
+Records are 7 bytes. Byte 0 is the item type; the other six are attributes.
+An earlier note here said those six "are copied without interpreting" — that was
+true of the storage paths, but `0x4865B0` does read them as named semantics, and
+it is the only place in the binary that does.
+
+### The equipment byte map
+
+For types `0x0A`–`0x0D`, `0x13`–`0x16`, `0x7C`–`0x81` and `0x84`:
+
+| Byte | Field |
+|---|---|
+| 0 | type, mapped by `0x485660` to a family index 1 to 12 |
+| 1 | power or level |
+| 2 bits 3 to 5 | visual or style variant |
+| 2 bits 6 to 7 | the weapon spread divisor — 16, 12, 8 or 4 |
+| 3 to 6 | up to four attached modifiers |
+
+The thirteen family records at `table + 0x3D70` are dagger, sword, hammer, mace,
+bow, helmet, magehat, bodyarm, cloak, pants, boots, ring and wand, keyed
+`item<family><n>`.
+
+**Each modifier byte splits into an id and a level:** `id = byte & 0x1F`,
+1-based, and `level = byte >> 5`. The count loop walks bytes 3 to 6 and stops at
+the first byte whose low five bits are zero, so a zero byte is an empty slot and
+not a terminator for the ones before it. The id indexes a *per-family* modifier
+map at `table + 0x3C10 + family * 0x1A`, bounded by a count at
+`table + 0x3D62 + family`, returning a 0x48-stride definition at `table + 0x34C0`.
+
+Byte 1 and byte 2 together also seed the modifier *word* choice:
+`byte1 XOR byte2 + 1`, passed to `0x46B790`, which formats a key of the form
+`"%s_%c%u"` and looks it up. The `_s` and `_p` word lists exist in
+`strings.xml`.
+
+Name assembly is `[suffix word] [family name] of [prefix word]`, with the trailing
+space trimmed and the first letter upper-cased. The first filled modifier slot
+supplies the prefix, a later one the suffix, and `attrsuffix` — the word "of" —
+prints only when both exist.
+
+### The five display strings
+
+`0x4865B0` looks up exactly five keys, and nothing else in the binary reads
+attributes as names:
+
+| Key | Value | Used for |
+|---|---|---|
+| `attrsuffix` | "of" | joins a prefix modifier to the family name |
+| `attrarmor` | "armor" | the armor stat line |
+| `attrdamage` | "damage" | the weapon stat line |
+| `attrto` | "to" | the word between min and max damage |
+| `attrfiredam` | "chance of burning target" | the burning-stick line |
+
+The six material tiers — `ston`, `wood`, `soft`, `meta`, `inde`, `fire` — are
+written by the table constructor `0x482E90` at table offset `+0x3400`, as pairs
+`ston/wood`, `wood/soft`, `soft/meta`, `meta/inde`, `inde/fire`, `fire/ston`.
+They are **not** read inside the formatter. They are the upgrade-chain material
+grammar for equipment, passed to `0x493560`, not a per-byte lookup.
+
+### Stat lines
+
+- **Weapons** print `0 to <max> damage`. The decompiler shows a literal `0` for
+  the lower bound, which is almost certainly a min slot Ghidra folded; the max is
+  derived from byte 1.
+- **Armor** prints `<byte1 + 1> armor`, halved for the magehat and cloak.
+- **Modifier lines** scale the modifier's value from byte 1 through the modifier's
+  factors at `+0x28`/`+0x2C`/`+0x30`/`+0x34`, clamped to a range, then render as
+  either a percent or a plain value depending on flags in the definition.
+- The burning stick, type `0x3C`, prints `40% chance of burning target (when lit)`.
+
+### The block and placeable byte map
+
+For these the family records are not used. **Byte 1 is an index into the 256-slot
+table itself**, which is the connection the attribute table was missing:
+
+| Type | Byte 1 means |
+|---|---|
+| `0x01`, `0x98`, `0x9B` | a slot index; the name is the string at `slot + 0x0E`, falling back to `unknownmat` |
+| `0x01`, second line | the category pointer at `slot + 0x20`, printed as `<category>: <name>` |
+| `0x03` | a tile id, decoded by the hardcoded switch `0x484B70` |
+| `0x33` | an arrow index, key `arrow%u`, must be below 100 |
+| `0x3D` | a pomesor index, key `pomesor%u`, using byte1 + 1 |
+| `0xC8` | a quest-find tier, key `questfind%u`, masked with 7 |
+| `0xFF` | an empty slot; prints a plain count |
+
+So the 256-slot attribute table is not unnamed after all — it is unnamed *as an
+attribute table*, and it is indexed directly as a material or block-name table by
+the placeable item family. The earlier conclusion that no slot carries a name was
+too strong.
+
+### Item lookups
+
+Item lookups go through `0x4FB740`, which checks a cache slot keyed by a byte,
+then scans every connected slot's inventory for an id match, hiding an object with
+`+7 != 0` when its second argument is non-zero.
 
 **Using an item.** `0xB8` is the dismount packet and `0xB9` is a rider action,
 not generic item use. Both carry a `u16` at offset 4, and `0xB9` adds an action
