@@ -6,9 +6,28 @@ Pangenesis uses two channels:
 2. **UDP** directly to a game server for everything in game.
 
 The game client is pointed at the login host by a string inside the binary.
-The shipped client used `pangenesisgame.com`; the server registers with
-`pg-auth.znw-gam.es`. A replacement login service can answer the same routes
-under a different path prefix. The client requests `/login/*.php`.
+The shipped client uses `pg-auth.znw-gam.es`; searching it for
+`pangenesisgame.com` returns nothing. The client speaks seven distinct HTTP
+routes, all under `/auth/` with a `.pan` suffix:
+
+| Route | Direction |
+|---|---|
+| `POST /auth/login.pan` | log in with `user` and `pass` |
+| `GET /auth/servers.pan` | fetch the server list |
+| `POST /auth/keepalive.pan` | keep the session alive |
+| `POST /auth/checkserver.pan` | check a named player against a server |
+| `POST /auth/regserver.pan` | register this machine as a host |
+| `POST /auth/joinserver.pan` | join a server, carrying `user`, `sid` and `server` |
+| plus one bare standalone host string used for the connection or resolve |
+
+The seven `Host:` strings sit at file offsets `0x259259`, `0x25ACB6`,
+`0x25AEFD`, `0x25F5D4`, `0x25F921`, `0x25FA23` and `0x25FFC2` of `pgCore.dll`,
+and the full join template is at `0x25FF8C`. A replacement login service can
+answer the same routes under a different path prefix.
+
+Note that the **server's** own traffic to the login host uses a different
+convention; see [`auth-flow.md`](../server/auth-flow.md) for the server-side
+routes. The two are not the same set.
 
 ## Connection sequence
 

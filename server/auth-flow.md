@@ -81,6 +81,10 @@ The server itself also talks to the login host:
 | `regserver.php` | every 10 minutes while visible on LAN | `port=<port>` |
 | `checkserver.php` | once per connecting player | `user=<name>&server=<id>` |
 
+These are the **server's** routes, and they are not the same set the client
+speaks. The client talks to `/auth/*.pan` routes; see
+[`../protocol/overview.md`](../protocol/overview.md) for the client side.
+
 It expects a reply ending in `ok` for the registration and `ok` for each
 player check. A replacement login service must answer both.
 
