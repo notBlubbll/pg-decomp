@@ -79,13 +79,15 @@ that sea level was 48 is wrong.
 density function, not a heightmap extruded into layers.
 
 - The field is filled from three 16-octave 3D density noises.
-- A cave carve pass subtracts `32` (unconfirmed as an exact value) using its
-  own 2D and 3D noise inputs.
+- A cave carve pass subtracts `32` — **this value is unconfirmed** and is the one
+  remaining constant in the generator that has not been verified against the code.
+  It uses its own 2D and 3D noise inputs.
 - Water is placed where the fill is below a threshold; a flag byte is written
   on surface cells.
 
-The block id chosen for an ordinary solid cell is set inside `0x4CB930` and has
-not been read.
+The block id for an ordinary solid cell is **not** chosen here by a formula — see
+[Base block selection](#base-block-selection) below. It is a six-entry table keyed
+on a per-cell layer flag.
 
 ## Decoration pass
 
