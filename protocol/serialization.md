@@ -1,0 +1,155 @@
+# Entity serialization
+
+Every entity class serializes itself through one vtable slot, and **the same
+function serves both encode and decode**. Which direction it runs in is not a
+separate reader — it is a byte in the context struct.
+
+This page is the wire format a replacement server has to match exactly.
+
+## The serializer signature
+
+`vtable + 0x14(entity, ctx, variant, subop)`:
+
+| Argument | Meaning |
+|---|---|
+| `ctx` | writer/cursor context, see below |
+| `variant` | 0 = full or authoritative, 1 = short or spawn-style, 2 = sync or delta |
+| `subop` | class-private record selector |
+
+The context struct:
+
+| Offset | Field |
+|---|---|
+| `+0` | cursor offset into the buffer; every field advances it |
+| `+4` | a word. Unused by most serializers, but the Creature full mode reads it — `if (*(ushort*)(ctx+4) > 0x15)` gates one `u16` |
+| `+8` | base buffer pointer |
+| `+12` | **direction**: 0 = measure, advancing the cursor only; 1 = emit object to buffer; 2 = consume buffer into object, including post-read side effects |
+
+Field helpers have literal widths and no length prefix: `0x4BF7B0` writes one
+byte, `0x4BF7E0` a little-endian `u16`, and `0x4BF810` a bare 7-byte record.
+
+The spawn builder proves the pattern by building two contexts on the stack — a
+direction-0 measuring pass, then a direction-1 emitting pass over the same code.
+
+## Position encoding differs per class and per axis
+
+The Creature core (`0x498030`) writes a 31-byte position block in variants 0 and
+1: three floats from the `vtable + 0x5C` getter, then three more floats from
+`this + 0x28`, `+0x2C`, `+0x30` in variant 0 only, then a heading byte.
+
+Variant 2, the sync form, is 6 bytes and is **asymmetric**:
+
+| Axis | Type | Resolution | Reference |
+|---|---|---|---|
+| 0 | `u16` | 1/32 | **delta** vs the entity's own last-known value |
+| 1 | `u16` | 1/16 | **absolute** |
+| 2 | `u16` | 1/32 | **delta** vs the entity's own last-known value |
+
+The deltas are computed against values stored **on the entity**, not against what
+was last sent on the wire. Heading resolves at 1/16 turn for Creature, 1/64 turn
+plus a state bit for Monster, and 1/128 turn for the Player tail — three
+different scales in one codebase.
+
+## Per-class formats
+
+| Class | `vtable + 0x14` | Variant 0 | Variant 1 | Variant 2 |
+|---|---|---|---|---|
+| Creature | `0x48A5C0` | 35 bytes | 2, 4 or 0 bytes by subop | 6 bytes |
+| Monster | `0x494200` | 35 bytes of Creature plus a length and N pattern records, a 47-byte name, 8 bytes of DNA and 2 | subop-driven, `0x00` to `0x6E` | **8 bytes** — 6 position plus 2 flags |
+| Player | `0x4A8F30` | about 3315 bytes | subop-driven, including the 56 slot records | **8 bytes** — three `u16` plus 2 flags |
+
+**Player and Monster mode-2 records are not wire-compatible**, even though both
+are 8 bytes. The Player splits them 3×`u16` plus 2×`u8`; the Monster splits them
+6 position bytes plus 2 flags.
+
+The Player's variant 0 is the full save image: three position floats, **56**
+records of 7 bytes at `this + 0x97`, a flag, health, a stat, then **64** grid
+records at 45 bytes each, then a tail. That totals roughly 3315 bytes, far above
+the 489-byte spawn cap — which is why spawns can only ever use variant 1.
+
+The Monster keeps nine 7-byte flag or pattern records at `this + 0xC6 + i*7`, and
+`vtable + 0x18` returns how many are non-zero.
+
+## Spawn packet `0x8A` / `0x89`
+
+Built by `0x4A3F50`. The frame is an 11-byte header followed by a variant-1 body:
+
+| Offset | Size | Content |
+|---|---|---|
+| 0 | 1 | `0x8A`, or `0x89` |
+| 1 | 1 | **uninitialised padding byte** — never written |
+| 2 | 2 | sequence number, from `conn + 0x10` |
+| 4 | 2 | entity id, the `u16` at `entity + 4` |
+| 6 | 2 | type id, the result of `vtable + 0x04` |
+| 8 | 1 | variant or class byte, the result of `vtable + 0x18` |
+| 9 | 2 | payload byte count, from the direction-0 measuring pass |
+| 11 | n | the serialized body |
+
+The body is accepted only while its size is below 489. At or above that the
+packet is dropped silently, **and the visible-list append is still left in
+place** — so an oversized entity becomes permanently invisible to that player.
+
+**The fourth argument switches only the opcode.** Zero sends `0x8A`, non-zero
+sends `0x89`, and both branches are otherwise byte-identical. It is a
+soft or alternate-add flag, not a layout switch.
+
+## World snapshot section `0x09`
+
+The builder is `0x4A1F20`, inside the network tick. The snapshot buffer holds
+0x200 bytes and the section reserves 4 bytes of header before writing records,
+bailing when the cursor would exceed the cap.
+
+The section header is a `u16` id `0x0009` followed by a payload byte count
+back-filled after the entity loop. Each entity record is `3 + bodySize` bytes:
+a `u16` entity id, then a version byte, then the body from `vtable + 0x14` with
+variant 2.
+
+**There are two version arrays, and they behave differently.** Both are indexed
+by `owner + slot*16 + viewerIndex`:
+
+| Array | Behaviour |
+|---|---|
+| `+0xA0A8` | the **emitted sequence**, incrementing by exactly 1 per record and **wrapping** 0xFF to 0 |
+| `+0x90A8` | the **caught-up watermark**, **saturating** at 0xFF with no wrap |
+
+The watermark is compared against the entity's current version from
+`vtable + 0x10`; when the watermark is behind, the pair is marked dirty and the
+watermark advances by a step. The same saturating add hits the per-visible-entry
+byte at `visible[i] + 4` and a backlog counter near `+0xB0A8`. So `+0xA0A8`
+counts and `+0x90A8` catches up.
+
+A bonus section `0x7F` drains a ring: 4-byte entries packed as a payload word, a
+ring index and `0x7F`, with head and tail at `owner + 0x7BC4 + slot` and
+`owner + 0x7C04 + slot`, advancing modulo 64.
+
+## Despawn `0x8B` / `0x8C`
+
+The frame is 6 bytes: an opcode, an uninitialised padding byte, the sequence, and
+the entity id. `0x8C` is chosen when `entity + 7` is zero, otherwise `0x8B`.
+
+**What `entity + 7` means is unresolved.** It is a single byte immediately after
+the `u16` id, and no writer was traced. The observed behaviour is only `0` for
+"gone" and non-zero for "removed or replaced".
+
+Note the id collision: `0x8C` is also the player-left broadcast built by
+`0x4A4810`. The client has to disambiguate by payload semantics.
+
+## The operational hazard
+
+**Mode 2 is stateful on both sides.** The decoder mutates `+0x42`, `+0x5C`,
+`+0x5D`, `+0x84`, `+0x10`, `+0x14` and `+0x50` as it applies a record. Because
+the deltas are relative to values stored on the entity, **a single dropped
+snapshot corrupts every subsequent delta until a full sync arrives.**
+
+A replacement server must therefore treat a lost reliable packet as a corruption
+event, not a transient glitch, and re-send a full sync rather than hoping the
+next delta self-corrects.
+
+## Not read in this pass
+
+- The base Entity serializer `0x4BFA00`, which may matter for non-Creature
+  entities.
+- The writer of `entity + 7`.
+- The exact nesting of the dirty and watermark branch; the two byte arrays and
+  their wrap-versus-saturate behaviour are unambiguous, but one sub-path's
+  comparison polarity is not.

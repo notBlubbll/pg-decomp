@@ -12,7 +12,7 @@ and no binaries.
 
 | Folder | Contents |
 |---|---|
-| [`protocol/`](protocol/) | HTTP login routes, the UDP packet table, reliable transport, chunk streaming |
+| [`protocol/`](protocol/) | HTTP login routes, the UDP packet table, reliable transport, chunk streaming, entity serialization |
 | [`server/`](server/) | Server function map: vtables, inbound handlers, outbound packets, auth flow, world sync |
 | [`client/`](client/) | Client function map and the client functions that match each server behaviour |
 | [`hooks/`](hooks/) | How to jump into `pgCore.dll`: addresses, calling conventions, patch points |
