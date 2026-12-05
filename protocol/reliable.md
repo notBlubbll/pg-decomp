@@ -55,15 +55,56 @@ reliable packet arrives it looks the sequence number up in that table:
 - Found and the retry count has reached its limit: the packet is processed
   again.
 
-After recording, the server calls the connection's virtual method at slot
-`+0x17C` when the retry count equals the limit. That slot holds a function that
-does nothing, so no action is taken there.
+## Resend timing and the drop condition
 
-## Resend timing
+**The drop in `0x49F3A0` is not a retry counter.** It is a **64-deep per-slot `u16`
+ring**: a write pointer at `+0x27D0`, a peer pointer at `+0x2790`, and storage of
+exactly `0x790` bytes — 8192 bytes total.
 
-Retries are counted per sequence number in a 64-entry table. The limit per
-entry is stored alongside it. The exact timeout values are read from the
-connection object and are not yet decoded.
+The slot is dropped through vcall `+0x17C` **when the write index catches the peer
+pointer**. It happens silently, with no reason packet.
+
+**Nothing in the dump advances the peer pointer.** That is the single largest
+unresolved item in the reliable layer: without an advancer the ring would eventually
+disconnect every client, so either the drain that replays reliable packets from the
+dedupe lists is unlocated, or something else moves it. Until that is found, the exact
+drop timing cannot be reproduced.
+
+## Retry limit
+
+The reliable-send retry counter is the byte at `+0xF` of the 0x14-byte queue node,
+the same layout used by `0x4A6E70` and `0x4A7000`. The function `0x4A6F60` pumps that
+list and returns a low byte of `0` when a node's retry count reaches **10**.
+
+Retries are spaced at least 100 ms apart, plus twice the value at `queue[0x48]` — the
+RTT estimate. When the limit is hit, `0x4A1F20` drops the slot.
+
+**An earlier note described `0x4A6F60` as an auth or login-strike check. That is
+wrong.** It is the reliable-send retry pump, and the byte it counts is a send retry,
+not a failed login.
+
+## Rate limiting: there is none
+
+**The server has no per-packet rate limiting at all.** The receive pump `0x49C710`
+and both dispatchers `0x49E0F0` and `0x49F3A0` contain no counter, no timestamp and
+no budget. The only caps are structural: the 0x200-byte `recvfrom`, the ID-length
+switch, and stopping on a truncated packet.
+
+**There is no send-side flood control either.** `0x4A6E70` has no cap, no
+drop-oldest policy and no disconnect. Its sole guard is the `std::list` maximum-size
+abort at `0x3FFFFFFE`, which throws `"list<T> too long"`, plus an incidental
+null-dereference on allocation failure. The real bound is that one datagram of at
+most 0x201 bytes is drained per flush.
+
+**There are no connection-level abuse limits.** No per-address limit, no ban list,
+no failed-login counter and no backoff — a repo-wide string search returns zero
+hits. What does exist is the global max-players byte at `+0x10584` (where `'@'` means
+uncapped), the 64 slots, name uniqueness, the shared secret, the version check
+against `0x17`, and refusal codes `0x01` through `0x06`.
+
+A public server built to match this behaviour would have no flood protection. That is
+a deliberate finding, not an omission — but it is also the one place where matching
+the original exactly would be a bad idea.
 
 ## Why this matters for a server
 

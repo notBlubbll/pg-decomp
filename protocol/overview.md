@@ -29,6 +29,28 @@ Note that the **server's** own traffic to the login host uses a different
 convention; see [`auth-flow.md`](../server/auth-flow.md) for the server-side
 routes. The two are not the same set.
 
+## Is the protocol encrypted?
+
+**No. The wire protocol is plaintext UDP.**
+
+There is no cipher in either binary. The client does link OpenSSL, but it is used
+only by its HTTPS web-request class for the login and server-list routes — never on
+the game socket. The server has no crypto imports at all beyond MD5, which is used
+solely for save-file digests.
+
+The two places that looked like obfuscation are not:
+
+- The `0x8F` and `0x9D` "XOR" is a **symmetric bit-packing artefact**, not a cipher.
+  Treating it as security would be a mistake.
+- Chunk streams of 512 bytes or more are **zlib-deflated**, which is compression, not
+  encryption.
+
+Every queue and socket layer passes bytes verbatim. The only transformations applied
+to packet data anywhere are build-time field packing and that zlib step.
+
+So a replacement server can speak the protocol in the clear, and a packet capture from
+the real game is directly readable.
+
 ## Connection sequence
 
 ```
