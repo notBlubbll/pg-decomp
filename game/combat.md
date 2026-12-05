@@ -141,10 +141,46 @@ The only respawn mechanic in the binary is the `respawn` console command, which
 requires HP zero and the byte at `+0x8C` clear, restores a saved spawn point and
 calls player vtable slots `+0xC8`, `+0x11C`, `+0x134` and `+0x13C`.
 
-**Monster death is a separate path and it does drop loot.** `0x497750` (1461
-bytes) is reached from the monster-tick and quest layer, not from the damage
-function. It walks a 7-byte record list, builds a `0x200`-byte item body and
-inserts it into the world through vtable `+0x154`.
+**Monster death is a separate, fully different path, and it does drop loot.**
+`0x497750` (1461 bytes) is reached from the monster-tick and quest layer, not
+from the damage function. It walks a 7-byte record list, builds a `0x200`-byte
+item body and inserts it into the world through vtable `+0x154`.
+
+### The boss fight
+
+The boss is a single `Monster` (0x18C bytes, factory type 2) tagged at `+0x184`,
+which is the id the quest layer matches against `quest + 0x14`. **There is no
+per-part boss state on the server.**
+
+An earlier note that the Pomesor has six body parts is wrong: those six slots
+are six `HUDButton`s in the client's `ClientBlockPlacementManager`, labelled
+`build_slopeout`, `build_slope`, `build_slopein` and `build_auto`. They are build
+mode UI.
+
+**The fight loop** is Monster vtable `+0xB8` = `0x4967E0`. A byte at `+0x186`
+divides ticks so that a quest-tagged monster posts a `QuestEventMonsterTick`
+every 40 ticks, then runs `0x495530` (state broadcast, the `0xB4` family) and
+`0x48AEB0` (the AI step). The boss is replicated by a reliable `0x89`/`0x8A`
+spawn, then by unreliable UDP snapshot section `0x09` carrying the `vtable +0x14`
+blob, and is despawned past 256 units.
+
+**Arena props** are 0x48-byte quest marker records written into a vector at
+`quest + 0x7C` by `0x47B270` and `0x47B490`. A record carries a 32-byte name at
+`+0x20`, a type byte at `+0x15`, flags at `+0x0A` and an entity link at `+0x0C`,
+and writing one dirties `quest + 0x50`. `BossQuest` uses marker slots 0
+(`0x85D`), 1 (`0x86D`), 8 (`"itemring1"`) and 0x10 (the boss).
+
+**Event 2** comes from that 40-tick divider and makes `BossQuest` re-bind the
+boss marker when it drifts more than 48 units. **Event 4** comes from `0x497750`,
+the death path at vtable `+0x140`, and makes `BossQuest` spawn the next arena
+entity.
+
+**Death and rewards.** `0x497750` drops loot from the 7-byte record table at
+`monster + 0xC6` (type `0x9A`) and rolls `rand() % 80` into four 7-byte
+world-spawn records. The quest payout is in `0x47A830`: the percent comes from
+quest vtable `+0x2C` clamped to 1..100 (`BossQuest` returns 100), four records
+at `quest + 0x8C` are handed to Player vtable `+0xCC` — which is a no-op stub —
+and then four `0x4AC820` give-item calls run with a ground-drop fallback.
 
 **Attributes.** `0x482E90` initialises an attribute table with 256 slots of
 52 bytes, and **no slot is named anywhere in the binary**. The five

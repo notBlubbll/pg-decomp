@@ -55,7 +55,7 @@ does nothing.
 | 8 | `0x49E899` | `0x91` | 8 | move an inventory item between slots | `0x90` |
 | 9 | `0x49E8C7` | `0x92` | 8 | drop an item into the world | `0x90` |
 | 10 | `0x49E8EF` | `0x93` | 6 | select the active hotbar slot | none |
-| 11 | `0x49E91D` | `0x94` | 8 | player action | `0x90` |
+| 11 | `0x49E91D` | `0x94` | 8 | mount request: entity lookup, proximity gate, then Monster vtable `+0x9C` | `0xB7` to the rider, `0x8D` broadcast |
 | 12 | `0x49EA12` | `0x97` | 4 | player join: spawns the player | chat "joined the game" |
 | 13 | `0x49EA29` | `0x98` | 20 + 2n | blueprint outline | none |
 | 14 | `0x49EBA2` | `0x99` | 20 | blueprint place | none |
@@ -367,8 +367,14 @@ The handler looks the item up with `0x4FB740` and hands it to `0x4C2D00`.
 
 | Packet | Offset | Size | Meaning |
 |---|---|---|---|
-| `0xB8` | 4 to 5 | 2 | item id |
-| `0xB9` | 4 to 5 | 2 | item id |
+| `0xB8` | 4 to 5 | 2 | entity id |
+| `0xB9` | 4 to 5 | 2 | entity id |
+| `0xB9` | 6 | 1 | rider action, 0 to 3 |
+
+`0xB8` is the dismount packet and `0xB9` is a rider action; the action byte is a
+gate whose four values select a four-entry table, not a switch on item type.
+Neither is a generic "use item" — the mount itself arrives on `0x94`. See
+[`../game/entities.md`](../game/entities.md) under "Mounting".
 | `0xB9` | 6 | 1 | action, must be below 4 |
 
 ### `0xBC`: movement update

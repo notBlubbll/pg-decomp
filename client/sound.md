@@ -116,16 +116,15 @@ is 48 blocks.
 
 ## The Pomesor boss
 
-The Pomesor has **six body-part slots**. `0x456940` plays `pomesor_squish` for
-each slot that transitions to its dead flag, which sits at `+0x45` of the part.
-So the boss fight is tracked per part, not as a single health bar, and the
-client plays a sound as each part dies — driven by the same field changes the
-server replicates.
+**An earlier version of this page said the Pomesor has six body-part slots. That
+is wrong and is corrected here.** The six slots are six `HUDButton`s inside the
+`ClientBlockPlacementManager` embedded at client `+0x9794` — labelled
+`build_slopeout`, `build_slope`, `build_slopein` and `build_auto` — and `+0x45`
+is a button state byte initialised to 1. They are build-mode UI, not boss anatomy.
 
-That is the only boss-side detail recoverable from the sound path. The boss
-fight itself, its quest events, and its dialogue are documented under
-[`../game/combat.md`](../game/combat.md) and
-[`../server/world-sync.md`](../server/world-sync.md).
+**The server has no per-part boss state at all.** The boss is a single `Monster`
+(0x18C bytes, factory type 2) tagged at `+0x184`, which is what the quest layer
+matches against. The boss fight is documented in [`../game/combat.md`](../game/combat.md).
 
 ## For a replacement server
 

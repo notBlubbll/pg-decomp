@@ -7,22 +7,117 @@ complete-object locators.
 
 ## Class layout
 
-| Class | Size | Vtable | Notes |
-|---|---|---|---|
-| `Entity` | 16 | `0x529ADC` | base: vtable, id, two flags, a pointer |
-| `Creature` | through `+0x70` | `0x528D34` | adds position, name, flags |
-| `Monster` | `0x18C` | `0x529194` | the creature that actually spawns |
-| `Player` | `0x36C` | `0x529DCC` | a Creature plus inventory and session |
-| `Door` | `0x20` | — | |
-| `Lever` | `0x20` | — | |
-| `Portcullis` | `0x28` | — | |
-| `PomesorZone` | `0x48` | — | |
-| `PatternFrame` | `0x24` | — | |
-| projectiles | 100 | — | `RockProjectile`, `PomesorProjectile` |
+The entity factory is `0x46ABF0`, which switches on a type id and allocates a
+concrete object with that constructor. **Entity vtable slot `+0x04` is the
+factory type id** — a Player constructor check reads it as `== 1` and the Monster
+path as `== 2`. The full 38-branch map is now decoded, with class names verified
+against the `::vftable` inventory of both dumps:
 
-The factory at `0x46ABF0` switches on a type id, allocates and constructs. Type
-1 is the player (0x36C) and type 2 the monster (0x18C); other confirmed sizes
-run from 40 to 256 bytes, and several type ids have no branch and return null.
+| Type | Size | Constructor | Class |
+|---|---|---|---|
+| 0 | 0x10 | inline | `Entity` |
+| 1 | 0x36C | `0x4A8B40` | `Player` |
+| 2 | 0x18C | `0x493F80` | `Monster` |
+| 3 | 0x60 | `0x455A00` | `DroppedItem` |
+| 4 | 0xFC | `0x4826A0` | `ContainerInterface` |
+| 5 | 0x28 | `0x4AF220` | `Portcullis` |
+| 7 | 0x150 | `0x4EA7B0` | `WorkArea` |
+| 9 | 0x5C | `0x40E920` | `Bomb` |
+| 0x0A | 0x5C | `0x4691E0` | `Egg` |
+| 0x0B, 0x0C, 0x0D | 0x6C | `0x4901C0` | `MagicProjectile` |
+| 0x12–0x15, 0x1A | 0x70 | `0x401C60` | `ArrowProjectile` |
+| 0x1B | 0x20 | `0x4817E0` | `GrappleTarget` |
+| 0x1C | 0x144 | `0x40DDC0` | `BlockLock` |
+| 0x1D | 0x20 | `0x48E170` | `Lever` |
+| 0x1E | 0x20 | `0x4B9C20` | `PushButton` |
+| 0x1F | 0x24 | `0x4B43F0` | `PressurePlate` |
+| 0x20 | 0xA4 | `0x466990` | `Conversation` |
+| 0x21 | 0x28 | `0x4B97E0` | `ProjectileTrap` |
+| 0x22 | 0x28 | `0x402780` | `BeamTrap` |
+| 0x23 | 0x248 | `0x4E4CF0` | `Conversation` |
+| 0x24 | 0x20 | `0x4552E0` | `Door` |
+| 0x25 | 0x24 | `0x44E730` | `DisappearingPlatform` |
+| 0x26 | 0x5C | `0x49B9E0` | `MovingPlatform` |
+| 0x27 | 0x2C | `0x4BF1D0` | `RotatingPlatform` |
+| 0x28 | 0x30 | `0x4BD060` | `RespawnZone` |
+| 0x29 | 0x5C | `0x481720` | `MaterialGib` |
+| 0x2A | 0x3C | `0x4B2DC0` | `Pot` |
+| 0x2C | 0x64 | `0x4C7DA0` | `RockProjectile` |
+| 0x2D | 0x64 | `0x4C7DA0` | `PomesorProjectile` |
+| 0x31 | 0xDC | `0x4AE720` | `Pomesor` |
+| 0x32 | 0x48 | `0x4E8F20` | `Conversation` |
+| 0x33 | 0x68 | `0x4A7180` | `PeekEye` |
+| 0x34 | 0x24 | `0x4C80B0` | `SpikeTrap` |
+| 0x35 | 0x28 | `0x447860` | `CrushBlock` |
+| 0x36 | 0x24 | `0x478D60` | `PatternFrame` |
+| 0x37 | 0x44 | `0x440630` | `Conversation` |
+| 0x38 | 0x48 | `0x479A10` | `PomesorZone` |
+
+Missing ids — 6, 8, `0x0E`–`0x11`, `0x2B`, `0x2E`–`0x30` and anything above
+`0x38` — return null.
+
+Four separate classes carry the name `Conversation`: types `0x20` (0xA4 bytes),
+`0x23` (0x248, the TownManager), `0x32` (0x48) and `0x37` (0x44). They are
+distinct classes, not one type with different sizes.
+
+## Mounting — there is no vehicle
+
+**There is no class named `Vehicle`, and no vehicle branch in the factory.** An
+earlier note that item type `0x8C` is a "vehicle" was a conflation of two
+systems:
+
+- **Type `0x8C` is the blueprint or pattern item.** Its placement path is packet
+  `0xB0` through owner vtable `+0xD0` (`0x4C29C0`), which requires the held item
+  type to be `0x8C`, reads the pattern id from byte 2, and allocates a
+  `PatternMetadata` of 0x5C bytes directly rather than through the factory.
+- **A "mount" rides a Monster.** Packet `0x94` is the mount request; `0xB8` is
+  the dismount; `0xB9` is a rider action. The player object stores nothing about
+  it — all mount state lives on the Monster.
+
+### Mount sequence
+
+The `0x94` handler at `0x49E91D`:
+
+1. Gets the world through owner vtable `+0x4C`, which is `0x4C0E90` — a pure
+   world getter. This settles the "unverified `+0x4C` setter" left open earlier.
+2. Gets the player through owner vtable `+0x5C` and clears three per-connection
+   targeting fields at `conn + slot*2 + 0x2A10`, `conn + slot*4 + 0x2A90` and
+   `conn + slot + 0x2B90`.
+3. Looks the entity up by the `u16` at packet offset 4 through `0x4FB740`, using
+   a 128-entry cache at `world + 0x188 + (id & 0x7F)*4` and scanning 64 per-slot
+   lists.
+4. Runs a proximity gate at Monster vtable `+0x80` (`0x4C7A00`), which passes
+   only within the entity's size plus 6.0 units.
+5. On success calls owner vtable `+0xBC` (`0x4C5480`), which calls Monster
+   vtable `+0x9C` = `0x494AB0`, the mount function.
+
+`0x494AB0` gates on the rider being a Player, on a cooldown query at Monster
+vtable `+0x12C`, and on the monster's `+0x7E` state. It then writes the rider
+slot into `monster + 0x78`, sets `+0x7E` to `0x0502`, sends `0xB7` to the rider
+and `0x8D` as a broadcast, and performs **no player-side write and no
+reparenting**.
+
+### Mounted movement
+
+A mounted Monster uses the same physics tick `0x498920` and the same net-move
+setter `0x4986C0` as any other monster, and broadcasts through vtable `+0xF0`.
+But **no caller of `0x4986C0` exists anywhere in the dump**, and the movement
+handler `0xBC` has no mount branch, so how saddle commands reach movement is
+unverified.
+
+### Mount state on the Monster
+
+| Offset | Field |
+|---|---|
+| `+0x78` | rider player slot |
+| `+0x7A`, `+0x7C` | an option index pair |
+| `+0x7E` | `0x0502` while mounted, `0x140C` when the dismount completes |
+| `+0x7F` | state byte |
+| `+0x80` | proximity gate implementation |
+| `+0x95` | mode byte |
+
+Dismount clears `+0x7A`, `+0x78` and `+0x95`, sets `+0x7E` to `0x140C`, and
+broadcasts `0x8D`.
 
 ## Base fields
 
@@ -298,10 +393,12 @@ which checks a cache slot keyed by a byte, then scans every connected slot's
 inventory for an id match, hiding an object with `+7 != 0` when its second
 argument is non-zero.
 
-**Using an item.** `0xB8` and `0xB9` carry a `u16` item id at offset 4, with
-`0xB9` adding an action byte at offset 6 that must be below 4. The vehicle
-handler requires the held item's first byte to be `0x8C` and reads the item id
-from byte 2 (or `byte2 * 100 + byte3` when byte 0 is 1).
+**Using an item.** `0xB8` is the dismount packet and `0xB9` is a rider action,
+not generic item use. Both carry a `u16` at offset 4, and `0xB9` adds an action
+byte at offset 6 that must be below 4 — that byte is a gate whose four values
+select a four-entry table, not a switch on item type. The vehicle path in
+particular requires the held item's first byte to be `0x8C`; that item is the
+blueprint or pattern item, and the mount itself is packet `0x94`. See "Mounting" above.
 
 **Container move.** `0xB1` carries a `u16` item id at offset 4 and a
 container slot at offset 6. The item is looked up, then the receiving object's
