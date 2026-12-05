@@ -263,6 +263,113 @@ literal `mov eax,0xFF` immediately before the call. The draw range is
 `[0x00, 0xFF]`, matching the loop bound, and the result is masked with `0xFF`
 before use.
 
+## The block definition table
+
+Block ids are not the index into anything. They are carried inside a **30-byte
+definition record**, and it is that record which holds the material catalogue
+indices — one per face. This is the table the docs previously described as
+"id plus flag bytes plus a 6-slot material array", which was wrong on both the
+slot count and the packing.
+
+The table is a `std::vector` with stride `0x1E` (30 bytes), container
+`begin/end/cap` at `+4/+8/+0xC`. The builder is `0x440630` (3014 bytes, not
+`0x43BB70`, which is only the vector's resize/insert helper), and it makes
+**28 entries**. The entry index is the *definition* index, padded with zeroed
+defaults so it stays dense — **it is not the block id**.
+
+| Entry offset | Field |
+|---|---|
+| `+0x00` | `u16` block id |
+| `+0x02` | `u8` slot count, at most 4 |
+| `+0x03` | `u8` registry key byte |
+| `+0x04` | `u8` flags: bit 0 = follow the redirect chain, bit 1 = uniform |
+| `+0x05` | `u8` flags, never written by the builder |
+| `+0x06`..`+0x1D` | **4 slots of 6 bytes** |
+
+Each of the four slots is one **face**:
+
+| Slot offset | Field |
+|---|---|
+| `+0` | `u16` material index into the client material catalogue |
+| `+2` | `u16` redirect target, an index into this same table (0..27) |
+| `+4` | `u8` opaque argument for the world or chunk virtual query |
+| `+5` | `u8` flags: bit 0 = slot valid, bit 1 = conditional, needs a world check |
+
+Two bounds prove the 16/16 split: every redirect value in the shipped data is
+at most 27, which only fits a 28-entry table, and every material value is at
+most `0x37`, which only fits the 56-slot catalogue. The words that the builder
+writes as single 32-bit locals, such as `0x140028`, are just these two adjacent
+fields: material `0x28`, redirect `0x14`.
+
+**Terrain blocks are 4-faced in this codebase, not 6-sided cubes.** The slot
+index is bounded by 4 everywhere, the renderer fills a `u16[4]` with a 4-bit
+validity mask, and the consumer keeps a per-face array of exactly four.
+
+The redirect half is a connected-texture or variant chain: when a face is used,
+the reader follows to definition entry N, capped at 16 hops.
+
+The definition *set* is selected by `0x4015E0(world, key)`, which returns
+`world + 0x10` when the key is zero and otherwise looks the key up in an
+8-byte-stride array at `world + 0x24`. The key is the `+0x03` byte, carried on
+the entity at `+0x7C`.
+
+### The 28 entries
+
+| Index | Id | Slots | Materials |
+|---|---|---|---|
+| 0 | 0 | 4 | dirt, grass, grassside, bark |
+| 1 | 5 | 2 | sand, snow |
+| 2 | 8 | 2 | wood, stonebricks |
+| 3 | `0x0B` | 4 | stoneslabs, web, sandlip, grastuft |
+| 4 | `0x0C` | 4 | crackoverlay, carpet, entities, entities2 |
+| 5 | `0x11` | 0 | — |
+| 6 | `0x12` | 0 | — |
+| 7 | `0x13` | 4 | crackoverlay, carpet, entities, entities2 |
+| 8 | `0x18` | 0 | — |
+| 9 | `0x19` | 0 | — |
+| 10 | `0x1A` | 1 | stub, redirects to 11 |
+| 11 | `0x1B` | 1 | stub, redirects to 12 |
+| 12 | `0x1C` | 1 | stub, redirects to 13 |
+| 13 | `0x1D` | 3 | bordertile, grassside, leather |
+| 14 | `0x1E` | 3 to 4 | sign, darksnowside, leather, metaldetail |
+| 15 | `0x20` | 1 | stub, redirects to 16 |
+| 16 | `0x21` | 3 | crushblock, leather, metaldetail |
+| 17 | `0x24` | 3 | sign, leather, metaldetail |
+| 18 | `0x25` | 3 | stonepillar, leather, metaldetail |
+| 19 | `0x27` | 0 | — |
+| 20 | `0x29` | 2 | blacktile, leather |
+| 21 | `0x2C` | 2 | grassside, metaldetail |
+| 22 | `0x2D` | 3 | grassside, metaldetail, fur |
+| 23 | `0x30` | 1 | nobuild |
+| 24 | `0x32` | 1 | stub, redirects to 25 |
+| 25 | `0x33` | 2 | sandside, metaldetail |
+| 26 | `0x35` | 2 | grassside, metaldetail |
+| 27 | `0x37` | 2 | material `0x38` (one past the catalogue's last default key), grassside |
+
+The base-material ids the terrain generator writes resolve through this table:
+
+| Layer id | Entry index | Material |
+|---|---|---|
+| `1` | 0 | dirt |
+| `6` | — | via the base set, not one of these 28 |
+| `0x1A` | 10 | stub, redirects to 11 |
+| `0x1B` | 11 | stub, redirects to 12 |
+| `0x33` | 25 | sandside |
+| `0x34` | — | via the base set |
+
+Entry 27's material of `0x38` is one past the catalogue's last default key, so it
+is either an extended slot or a sentinel; that is unexplained.
+
+### The client has its own copy
+
+`pgCore.dll` builds an identical table locally at `0x48D450`, 3017 bytes against
+the server's 3014, with the same 28-entry cadence and the same local frame. Its
+reader is a byte-identical mirror of the server's `0x4016B0` at the same
+address, ending in the client accessor `0x488B00`. So the client does not read
+the server's table: each side resolves face materials against its own copy, and
+they agree by construction. A replacement server does not need to send anything
+extra for this.
+
 ## Block ids and their names
 
 There are two tables and only one of them carries names.
@@ -272,15 +379,10 @@ occlusion cache. It holds no name and no string-table key — every field the co
 touches is render state: a flags byte at `+0xC` (solid, sky-transparent,
 passability), an occlusion byte at `+0x2C` and a light nibble at `+0x2D`.
 
-**The `0x1E`-stride definition table**, built by `0x43BB70`, is where names
-attach. Each record is a 4-byte block id, flag bytes, and a 6-slot array of
-packed face-material words. The base-material entries live there: `0x1A` at
-`server:51069`, `0x1B` at `51081`, `0x33` at `51270`, and `0x34` immediately
-after `0x35` at `51284`.
-
-Names come from the **client's material catalogue**, filled by `0x463B60` as a
-fixed list of `0x18`-stride slots at client-object `+0x6E0`, each a 16-byte key
-plus a null:
+**Names attach through the 30-byte definition table above**, whose per-face
+material indices point into the **client's material catalogue**, filled by
+`0x463B60` as a fixed list of `0x18`-stride slots at client-object `+0x6E0`, each
+a 16-byte key plus a null:
 
 ```
 0 stone      1 dirt      2 grass      3 grassside  4 bark      5 leaves

@@ -138,8 +138,12 @@ two 32-bit halves of the entry, with a dedupe check against entries already
 present, and an early flush through owner vtable slot `+0x12C` when the queue
 reaches 0xA0 bytes (20 entries).
 
-**What the two halves mean is not yet known.** No caller of `0x4A3240` has been
-traced, and no other function in the dump reads or writes offset `0x8448`.
+**What the two halves mean is not yet known.** `0x4A3240` is reached only through
+a vtable slot and has **zero call sites by name** in the dump, as does the
+sender `0x4A33A0`, so the caller cannot be found by following named calls. No
+other function reads or writes offset `0x8448`. Identifying the caller will need
+the owner vtable slot resolved to its implementation, in the same way the
+Monster vtable was resolved from RTTI complete-object locators.
 seed, or `0x0B` was sent).
 
 ## Entities (server to client)
