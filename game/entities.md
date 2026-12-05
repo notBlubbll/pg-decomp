@@ -566,12 +566,88 @@ table itself**, which is the connection the attribute table was missing:
 | `0x33` | an arrow index, key `arrow%u`, must be below 100 |
 | `0x3D` | a pomesor index, key `pomesor%u`, using byte1 + 1 |
 | `0xC8` | a quest-find tier, key `questfind%u`, masked with 7 |
-| `0xFF` | an empty slot; prints a plain count |
+| `0xFF` | a gold count; prints `<count> gold` — **this is the currency stack, not an empty slot** |
+
+Level 0 names the kind, level 1 the variant: `0x98` is a chest ("chest", then the
+slot name), `0x9B` is a door ("door", then the slot name), and `0x01` adds a third
+line, `<category>: <name>`, at level 2. The plan item `0x8E` mirrors this at level 1:
+`byte1 == 0` names a chest and `byte1 == 1` names a door.
 
 So the 256-slot attribute table is not unnamed after all — it is unnamed *as an
 attribute table*, and it is indexed directly as a material or block-name table by
 the placeable item family. The earlier conclusion that no slot carries a name was
 too strong.
+
+### The complete type table
+
+`0x4865B0` switches on the type byte across five families. Everything not listed
+falls through to a null string lookup and leaves the caller's buffer untouched.
+
+**Equipment — 15 type bytes**, gate `0x0A, 0x0B, 0x0C, 0x0D, 0x13, 0x14, 0x15,
+0x16, 0x7C, 0x7D, 0x7E, 0x7F, 0x80, 0x81, 0x84`:
+
+| Type | Family | Byte 1 drives |
+|---|---|---|
+| `0x0A` | dagger (family index 0, unarmed) | `byte1 + 1`, halved |
+| `0x0B` | sword | `byte1 + 1` |
+| `0x0C` | hammer | `byte1 + 1` |
+| `0x0D` | mace | `(byte1 + 1) * 10 >> 3`, ×1.25 |
+| `0x13` | bow | `byte1 + 1` |
+| `0x14` | wand | `byte1 + 1` |
+| `0x15`, `0x16` | no family record (index 0) | — |
+| `0x7C` | helmet | `byte1 + 1` armour |
+| `0x7D` | magehat | `byte1 + 1`, **halved** |
+| `0x7E` | bodyarm | `byte1 + 1` armour |
+| `0x7F` | cloak | `byte1 + 1`, **halved** |
+| `0x80` | pants | `byte1 + 1` armour |
+| `0x81` | boots | `byte1 + 1` armour |
+| `0x84` | ring | — (modifier lines only) |
+
+Only magehat `0x7D` and cloak `0x7F` halve their armour value.
+
+**Fixed-name tools and placeables** — localisation status is the point:
+
+| Type | Name | In `strings.xml`? |
+|---|---|---|
+| `0x02` | pickaxe | yes |
+| `0x32` | bomb | yes |
+| `0x33` | `arrow<byte1>`, `byte1 <= 99` | key absent (one key per count) |
+| `0x3C` | stick — line 1 `1 damage`, line 2 `40% fire damage (stick_alt)` | yes |
+| `0x3D` | `pomesor<byte1 + 1>` | key absent |
+| `0x05` | dig, line 1 `digability` | yes |
+| `0x96` | halfegg | yes |
+| `0x97` | egg | yes |
+| `0x9A` | peekeye | yes |
+| `0x99` | blocklock | yes |
+| `0x7B` | grapple | yes |
+| `0x7A` | **Monster spawner — hardcoded literal, never localised** | absent by design |
+| `0xFA` | **Leggy spawner — hardcoded literal, never localised** | absent by design |
+
+The two spawner names are the only non-localised display names in the switch.
+
+**Plans and patterns:**
+
+| Type | Level 0 | Level 1 |
+|---|---|---|
+| `0x8C` | paper | — |
+| `0x8D` | blueprint | — |
+| `0x8F` | pattern | — |
+| `0x90` | mobpattern | — |
+| `0x8E` | itemplan | `byte1 == 0` chest, `byte1 == 1` door, else nothing |
+| `0xA0` | mimicgoop — key absent from `strings.xml`, prints through untouched | — |
+
+**Counters:** `0xFF` prints `<count> gold` (resolved from `.rdata` `DAT_00528798`),
+and `0xC8` prints `questfind<tier> rock` (`DAT_00528B24`). The tier mask reads as
+`byte1 & 7`; Ghidra renders it `& 0x80000007`, the same signed-modulo artefact as
+the surface-split misreading in `terrain.md`.
+
+**Detail levels.** `param_5` is a level, not a count: 0 = name, 1 = first stat
+line, 2 = second stat line or category. A level with no stat falls through and
+writes nothing, so the caller's prior buffer survives.
+
+**Name colour.** The three output bytes default to white `(0xFF, 0xFF, 0xFF)`. The
+modifier path rewrites two of them to `0xBF` — a tinted name for modified
+equipment. Channel order is not proven.
 
 ### Item lookups
 
