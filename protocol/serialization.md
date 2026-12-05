@@ -185,6 +185,57 @@ A replacement server must therefore treat a lost reliable packet as a corruption
 event, not a transient glitch, and re-send a full sync rather than hoping the
 next delta self-corrects.
 
+## The base Entity serializer is a no-op
+
+`0x4BFA00` is a three-byte `ret 0xC`. It emits **zero bytes for every variant,
+every subop and every direction**. The fallback wire payload is empty.
+
+That matters because of what it implies about type 0. **Every factory class
+overrides `vtable + 0x14` except type 0**, whose vtable is `0x529ADC`. So the empty
+serializer applies only to a bare `Entity`.
+
+Combined with the earlier finding that the base `vtable + 0x10` always returns 0 —
+so a plain entity is never emitted into a snapshot — a type-0 entity is effectively
+invisible on both paths. It can be constructed but it cannot be seen.
+
+Two classes are worth naming because they do not follow the pattern: `MaterialGib`
+reuses the Creature core `0x498030` directly, and the Rock and Pomesor projectile
+vtables are **patched by the factory itself** at `0x52A7BC` and `0x527474` rather
+than being static.
+
+## Per-class payload sizes
+
+Sizes are variant 0 / variant 1 / variant 2 unless noted:
+
+| Class | Sizes |
+|---|---|
+| `DroppedItem` | 7 / 20 / 42 / 7 bytes |
+| `Bomb` | 35 / 13 / 6 bytes |
+| `MagicProjectile` | spawn 15 bytes, raw floats plus an owner word |
+| `ArrowProjectile` | 14 bytes, a twin of the magic projectile |
+| `RockProjectile`, `PomesorProjectile` | shared base, plus tails gated on `ctx + 4` |
+| `Pot` | subop-driven: `0x11` and `0x12`, plus triggers `0x01` to `0x10` |
+| `PatternFrame` | 15 bytes |
+
+**Sixteen trap and door classes share a fixture head at `0x439880`**, writing a
+`u32`, `u32` and `u16` at `+0x10`, `+0x14` and `+0x18`. They have **zero variant-2
+sync** — they are only ever sent in full or spawn form, never as deltas.
+
+## The Pomesor boss
+
+The boss serializer is `0x4AE890`:
+
+| Variant | Size | Content |
+|---|---|---|
+| 1, subop 1 | 0 bytes | silent |
+| 1 | 14 bytes | |
+| 0, full | 44 bytes | the Creature core, plus a `u8` at `+0x5C` and three `u32` state words |
+| 2, sync | 6 bytes | delta only |
+
+**Boss state crosses the wire only on full passes.** The 6-byte sync form carries no
+boss state at all, so a client that only ever receives deltas never learns the
+boss's internal state.
+
 ## Not read in this pass
 
 - The base Entity serializer `0x4BFA00`, which may matter for non-Creature
