@@ -238,9 +238,22 @@ allocates a 92-byte pattern record; the allocator for a live monster is
 `0x410A20`, which requires a world and a free id.
 
 **Movement validation.** The `0xBC` movement handler requires `player + 0x43`
-set, `player + 0x42` clear, `player + 0x8C` clear and `player + 0x58`
-non-zero, then calls a reachability check that walks a history of 72-byte
-samples with step limits of 2.0 and 4.0 blocks.
+set, `player + 0x42` clear, `player + 0x8C` clear and `player + 0x58` non-zero.
+
+The reachability check `0x4EF210` is **not a motion trail**. An earlier note here
+described it as walking "a history of 72-byte samples". It walks a **dynamic,
+world-scoped ring** of 72-byte *named registry entries* — the list at
+`world + 0x4C0`/`+0x4C4`/`+0x4C8`. An entry is accepted when some entry lies
+within 2.0 or 4.0 blocks of the committed position, per an entry flag at `+0x10`,
+**and** the claimed X, Z and Y exactly equal an entry.
+
+All five writers of that ring are **dropped-object registrations**. No
+player-trail writer exists anywhere in the dump, so the check validates a
+claimed position against registered objects, not against the player's own past.
+
+A failed check is a **silent drop**: no packet, no kick, no counter, no
+correction. `0x96` is a separate cell-change sync, not a rejection. See
+[`../server/handlers.md`](../server/handlers.md).
 
 ## World snapshot
 
@@ -293,14 +306,32 @@ wrappers. It:
 1. Commits the integrated position at `+0x1C`, `+0x20`, `+0x24` — the only
    place those floats advance between spawn and a net move — and mirrors the
    previous position into `+0x34`, `+0x38`, `+0x3C` for interpolation.
-2. Reads a static anchor pull (`vtable +0xF4`, `0x494F50`) that points a
-   velocity at `+0x88`/`+0x90` when the creature is more than 0.25 units away
-   of it. No spawn path inspected writes those two floats, so the pull is
-   inert for wildlife.
+2. Reads a static anchor pull (`vtable +0xF4`, `0x494F50`) that seek-steers a
+   velocity toward `+0x88`/`+0x90` when squared distance is at least 0.25, with
+   speed from `[+0x50] + 0x14`, halved in state 1 and capped at 40. **The pull is
+   inert for every server-spawned monster, now confirmed rather than inferred:**
+   the constructor `0x493F80` zeroes the anchor, and no constructor, factory,
+   spawn caller, or dump-wide search finds any writer of `+0x88`/`+0x90` or of
+   `+0x50` itself.
 3. Adds the move vector (`vtable +0xD4`) **only inside an idle branch that is
    gated by `vtable +0x100`, which is `return 0`**. So self-directed motion
    never executes for a monster.
-4. Applies wall collision and friction.
+4. Applies wall collision and friction. Collision is an **attachment push-out
+   loop**: a 2-bit mask at `player + 0x34C` selects int triples at
+   `+0xCC + i*12`, gated on squared distance at least 16, with strength `+20` or
+   `−40` from a flags byte at `+0x8E` and a vertical launch of ±50. Friction is a
+   packed velocity pair scaled `×0.1` when idle, `×0.5` or `×0.6` by `+0x43` and
+   whether `+0x4C` is 2 or 3. Integration is at `dt = 0.05`, with a vertical bias
+   of ±0.01 per tick, push-out `×0.75`, residual halving three times, and a
+   rest-snap at `|v| < 0.01`.
+
+   **Velocity commits to `+0x28`/`+0x2C`/`+0x30`.** That conflicts with the
+   reading in [`../server/world-sync.md`](../server/world-sync.md) that these three
+   floats are a second position triple, stepped by the spawn-area random walk and
+   copied verbatim into world-sync channel `0x08`. Both readings are recorded. The
+   two cannot both hold for the same object, and the difference decides what
+   channel `0x08` actually carries, so it needs a third pass before either is
+   built on.
 
 The other motion input is a net-commanded move (`0x4986C0`, `vtable +0xD0`),
 which writes `+0x1C/+0x20/+0x24` directly and is only reachable from a

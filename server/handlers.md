@@ -71,7 +71,7 @@ does nothing.
 | 24 | `0x49F00E` | `0xB1` | 8 | move an item into a container | none from the handler |
 | 25 | `0x49F076` | `0xB8` | 6 | use an item by id | none |
 | 26 | `0x49F0DB` | `0xB9` | 8 | use an item by id with an action byte | none |
-| 27 | `0x49F143` | `0xBC` | 16 | movement update | `0x96` |
+| 27 | `0x49F143` | `0xBC` | 16 | movement update: commits two grid cells, randomises facing | `0x96` only when the cell pair changed |
 | 28 | `0x49F16E` | `0xBD` | 4 | connect probe: calls `0x49F450` | accept or refuse |
 | 29 | `0x49F239` | all others | any | does nothing | none |
 
@@ -407,10 +407,22 @@ A 16-byte packet.
 | 8 | 4 | Z |
 | 12 to 13 | 2 | extra value, passed on but not stored |
 
-Calls `0x4C26C0`. It checks that the target position is reachable, then stores
-the two coordinates as floats at `player + 0x74` and `player + 0x78`, using the
-conversion `(value - 32) * 0.015625`. It then sends a `0x96` packet back to the
-player through the reliable sender.
+Calls `0x4C26C0` via owner vtable `+0xE0`. The layout is confirmed except for the
+last field: bytes 12 to 13 are **not** an unused extra, they are the **Y or height
+`i16`**, used in exact-match validation. Bytes 1 to 3 and 14 to 15 are unused.
+
+The handler commits only the two grid cells at `player + 0x74` and `+0x78`, using
+the conversion `(value - 32) * 0.015625`, and randomises the facing at `+0x18` per
+accepted move.
+
+**`0x96` is not a rejection packet.** An earlier version of this page said the
+handler sends `0x96` on a failed reachability check. That is wrong twice over:
+
+- A **failed** check is a **silent drop**. No packet, no kick, no counter and no
+  correction.
+- `0x96` is a **16-byte reliable cell-change sync**, sent only when the cell pair
+  actually changed, then forwarded to the broadcast `0x4C18A0`. Its shape is
+  `[96][?][seq u16][newCellX i32][newCellZ i32][2][random facing byte][??]`.
 
 This packet is not a health update; the earlier layout with health fields is
 wrong.
