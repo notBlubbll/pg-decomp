@@ -178,7 +178,42 @@ at `conn + 0x10D44`.
 The server's ack builder is `0x4A1F20`. An earlier note that the client shared
 that address was wrong: `0x4A1F20` exists only in the server binary.
 
-## Pairing with the server
+## Input sampling and the camera
+
+The client's input path does not read key or mouse memory directly inside the
+samplers — it reads latches the game loop maintains.
+
+`0x455490` builds the modifier byte as the OR of six key latches at
+`conn + 0xC484`..`0xC48A`, plus two vtable-gated buttons at `0xC3DD`/`0xC3DE`.
+`0x455350` takes two x87 `ST(0)` floats, clamps them to `0xFFF` and `0x7FF`, and
+sets bit `0x80` from `conn + 0xC48B`.
+
+All the writers live in the tick `0x447AB0`, through the slot-keyed helper
+`0x4F1090`:
+
+| Offset | Field |
+|---|---|
+| `+0xC48D`, `+0xC48E` | the quantized aim yaw byte and pitch nibble |
+| `+0xC489`, `+0xC48A` | toggle latches |
+| `+0xC3DD` | a button debounced over 200 ticks |
+| `+0xC484`, `+0xC488` | **no writer found in the dump** |
+
+The camera position comes from a render-rig struct at `conn + 0x10`, reached
+through renderer vfuncs `+0x178`/`+0x17C` on `conn[0x523]`. Its angles are
+seeded from the player entity's `+0x1C` in radians, scaled by 180/π into
+`conn + 0xC428`/`0xC42C`, then modified by mouse delta at `+0xC448`, sensitivity
+at `+0xC44C`..`0xC450`, orbit at `+0xC42...`, free-spin at `+0xC434` and zoom
+smoothers at `+0xC43C`..`0xC440`. **No direct `camX`/`camZ` feed is visible**, so
+the world-sync camera fields are not what drives the local camera.
+
+Entity deltas flow through the dispatcher's case-9 batch into a per-entity
+`vtable + 0x14` parse. The smoothing scheme downstream is the
+`cur*t + prev*(1-t)` blend, but the client-side blend function was not found
+under the server offsets, so the interpolation parameter's source is unverified.
+
+The dispatcher's cases 5 through 8 only stage their payload into a snapshot
+block at `ECX + 0x654`..`0x678`; no reader of that block was found in the
+decompilation.
 
 | Server function | Client counterpart |
 |---|---|

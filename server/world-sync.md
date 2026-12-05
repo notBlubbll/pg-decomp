@@ -75,9 +75,22 @@ per channel or per player.
 - It wraps from `0xFF` to 0.
 
 So every sync packet sent in the same tick carries the same sequence byte, and
-the byte advances by one per tick. The client's rule for accepting a sequence
-value (drop if it is more than 128 behind) comes from an earlier client
-analysis and has not been re-checked.
+the byte advances by one per tick.
+
+**The client's acceptance rule is now verified, not assumed.** It computes
+`(rx - last) & 0xFF` and drops the packet when that value is **zero or greater
+than `0x80`**:
+
+```
+(rx - last) & 0xff
+drop iff (== 0 || > 0x80)
+```
+
+Two things follow that the earlier "more than 128 behind" description missed.
+A repeat of the *same* sequence value is dropped, so the client rejects
+duplicates as well as stale packets. And the accepted value is stored at
+`conn + 0x1DD`, so the comparison is against the last accepted sequence rather
+than a window. A secondary channel-gap check also runs.
 
 ## State bytes on the player object
 
