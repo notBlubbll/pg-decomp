@@ -649,17 +649,68 @@ terrain world type. The world-type question is being re-checked separately.
 
 ### Structure generation
 
-`0x4D4B70` generates a region's structures deterministically from a seed of
-`worldSeed ^ (regionX << 16 | regionZ)`. It coin-flips a primary spawn from the
-config bytes at `ctx + 0x68`/`+0x6C` through `0x4D640`, choosing a fixed-corner
-or random 6-bit size. About half the time a type `0xB` special is placed, with
-sizes from `ctx + 0x6E`/`+0x6F` clamped to 16 or less and overlap-validated by
-`0x4D4B00`. Up to 32 type-9 fillers are then attempted.
+**The generator is `0x4D4B70` and the runtime factory is `FUN_0048D640`, 62 bytes — not the multi-type dispatch an earlier report described.**
 
-The factory `0x4D680` dispatches on type, including the classes Ghidra named
-`CrashSite` (type 1) and `RespawnStructure` (type 10). The cap is 64 entries, and
-an existing overlap is **copied, not regenerated** — so a region is stable across
-reloads rather than re-rolled.
+An earlier report claimed `0x4D680` was the factory with a dispatch table naming `CrashSite` (type 1) and `RespawnStructure` (type 10). `0x4D680` **does not exist** in the decompilation index — the address was mis-transcribed. The real path:
+
+| Address | Function | Size |
+|---|---|---|
+| `0x4D4B70` | structure generator | 1170 |
+| `0x48D640` | factory | 62 |
+
+### `FUN_0048D640` — the entire factory
+
+Six parameters, one unconditional store each:
+
+| Record offset | Value |
+|---|---|
+| `+0x00` | `param_3` = the structure type |
+| `+0x04` | X, chunk coordinate |
+| `+0x08` | Z, chunk coordinate |
+| `+0x0C` | sizeX, clamped to 16 |
+| `+0x0D` | sizeZ, clamped to 16 |
+| `+0x0E` | the flag from the module reference |
+
+That is all it does — six stores and two clamps. There is no type dispatch, no
+class construction and no per-type behaviour at this level.
+
+### `0x4D4B70` — what it actually writes
+
+Records are 16 bytes in the output array `param_1`:
+
+| Offset | Size | Field |
+|---|---|---|
+| `+0x00` | 1 | structure type |
+| `+0x04` | 4 | X, `param_2 * 0x10 + jitter` |
+| `+0x08` | 4 | Z, `param_3 * 0x10 + jitter` |
+| `+0x0C` | 1 | sizeX, clamped to 16 |
+| `+0x0D` | 1 | sizeZ, clamped to 16 |
+| `+0x0E` | 1 | flag, always 0 |
+
+The seed is the module mask `~(module+0x40 & (param_2<<16 \| param_3)) &
+(module+0x40 \| ...)`, MT19937-initialised by `0x4119D0`.
+
+The sequence is:
+
+1. **Copy pass.** If any existing structure in the module list at
+   `module+0x2654` overlaps this 16×16 region, copy it verbatim into the output
+   array — up to 0x40 entries. Spawning only happens when nothing overlaps.
+2. **Coin flip.** A single `FUN_004053B0` draw selects one of two structures:
+   type `10` at `module+0x6C`-driven position, or type `8` at an offset of 4 —
+   both 8×8.
+3. **Type-0xB special.** When the flip is non-zero, a 16-byte record of type
+   `0xB` is written with sizes from `module+0x6E` and `module+0x6F`.
+4. **Type-9 fillers.** Up to 32 more records of type `9`, sizes from
+   `module+0x6A` and `module+0x6B`, each validated by `0x4D4B00`.
+
+All sizes clamp to 16 and all positions are `param * 16 + jitter`. `param * 16` is
+the region size — one region is 16×16 chunks — so these are region-local
+coordinates.
+
+`0x4D5010`, the strip consumer, then maps the two 2-bit selectors into one of 16
+entries of the 4×4 table with edge bleeding: a weight below `0x10` bleeds toward
+the previous row and above `0x30` toward the next, with rows 0 and 3
+hard-clamped.
 
 ## Lighting
 
