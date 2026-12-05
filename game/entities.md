@@ -97,7 +97,7 @@ It grows the player's visibility array by one 8-byte record, serializes the
 entity, and sends packet `0x8A` (or `0x89` when the fourth argument is
 non-zero). If the serialized size is 489 or more it does not send.
 
-The visibility arrays are:
+The visibility arrays are described as:
 
 | Array | Address |
 |---|---|
@@ -106,6 +106,23 @@ The visibility arrays are:
 | cursor | `owner + slot*4 + 0x8FA8` |
 
 Each record is 8 bytes: the entity pointer and two flag bytes.
+
+**Confirmed, after an adjudication.** A later pass searching the dump by literal
+string found only one reference to `0x8DA8` and none to the other two, and
+concluded the triple belonged to a different feature. That reading was wrong, and
+the description above stands. The failure had two causes worth recording:
+
+- Ghidra renders these offsets as **dword indices** — `0x236A`, `0x23AA` and
+  `0x23EA`, each multiplied by 4 — so a literal grep for the byte offset misses
+  them entirely. There are 57 indexed hits across three functions.
+- `0x4A3A90` reaches the count field arithmetically, as `puVar4[0x40]` from an
+  array base, rather than naming the offset.
+
+The player-leave teardown explicitly clears all three at lines 121369–121373,
+which is the confirmation.
+
+See also [`../protocol/packets.md`](../protocol/packets.md): the `0x84` queue at
+`0x8448` is a separate structure again, carrying region X/Y pairs.
 
 The removal path shrinks the array and sends `0x8C` when `entity + 7` is zero,
 otherwise `0x8B`, carrying the entity id. It does not reserialize.

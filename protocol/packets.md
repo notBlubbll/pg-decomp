@@ -124,26 +124,46 @@ The server function that builds each of these packets is listed in
 | `0xB3` | 10 | WorldEventB3 | `[B3][3 bytes][u32][u16]` |
 | `0xBB` | 16 | WorldEventBB | `[BB][3 bytes][u32][u32][u32]` |
 
-## The `0x84` visibility queue
+## The `0x84` region-crossing queue
 
-`0x84` is sent by `0x4A33A0`, which reads a per-player queue whose begin pointer
-is at `owner + slot*0x10 + 0x8448` and whose end is at `+0x844C`. Entry count is
-`(end - begin) / 8`, so **entries are 8 bytes**, truncated to one byte into
-packet offset 4 and copied verbatim from offset 5. The sequence comes from
-`owner + slot*4 + 0x5AC4 → +0x10`. The queue is cleared after the send, and the
-sender bails out when the slot at `owner + slot + 0x5484` is inactive.
+`0x84` is **not** an entity visibility queue. It is a region enter/leave
+notification, and each entry is a **pair of region-grid coordinates**, not an
+entity id.
 
-`0x4A3240` pushes into that queue, storing exactly `(param_1, param_2)` as the
-two 32-bit halves of the entry, with a dedupe check against entries already
-present, and an early flush through owner vtable slot `+0x12C` when the queue
-reaches 0xA0 bytes (20 entries).
+`0x4A33A0` sends it, draining a per-player queue whose begin pointer is at
+`owner + slot*0x10 + 0x8448` and whose end is at `+0x844C`. That base is a
+64-element array of 0x10-byte vector headers, one per slot. Entry count is
+`(end - begin) / 8`, truncated to packet byte 4 and copied verbatim from offset
+5; the sequence comes from `owner + slot*4 + 0x5AC4`. The queue is cleared after
+the send, and the sender bails out when the slot at `owner + slot + 0x5484` is
+inactive.
 
-**What the two halves mean is not yet known.** `0x4A3240` is reached only through
-a vtable slot and has **zero call sites by name** in the dump, as does the
-sender `0x4A33A0`, so the caller cannot be found by following named calls. No
-other function reads or writes offset `0x8448`. Identifying the caller will need
-the owner vtable slot resolved to its implementation, in the same way the
-Monster vtable was resolved from RTTI complete-object locators.
+`0x4A3240` pushes, storing exactly `(param_1, param_2)` as the two 32-bit halves
+of an entry, with a dedupe check against existing entries and an early flush
+through owner vtable slot `+0x12C` when the queue reaches 0xA0 bytes (20
+entries).
+
+**The two halves are region X and region Y.** A region is 64 world units per
+side, so these are grid coordinates, not block coordinates. Two callers push,
+both through owner vtable slot `+0x128`:
+
+| Caller | When |
+|---|---|
+| `0x4EC1F0` | a region was entered — it then spawns the entities around it |
+| `0x4EEC50` | a distance-cull pass — entries beyond squared distance `0x86` are dropped from the viewer count and pushed |
+
+Neither caller is reachable by name; both dispatch virtually off the same owner
+object that carries `+0x12C`.
+
+On the client, the handler loops the entries and passes each pair unchanged to
+`0x5A8760`, the region lookup and create, which buckets by
+`((x & 7) * 8) + (y & 7)` — the same 64-bucket hash the server uses. On a miss it
+allocates a 0x1EA0-byte region object; the server's equivalent allocates 0x1E9C.
+The client then branches on region liveness into a spawn or despawn path.
+
+So a replacement server must emit `0x84` when a player crosses a region boundary,
+carrying that region's grid X and Y, and must let the client create the region
+object from them.
 seed, or `0x0B` was sent).
 
 ## Entities (server to client)
