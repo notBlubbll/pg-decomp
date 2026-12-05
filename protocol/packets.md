@@ -149,8 +149,8 @@ both through owner vtable slot `+0x128`:
 
 | Caller | When |
 |---|---|
-| `0x4EC1F0` | a region was entered — it then spawns the entities around it |
-| `0x4EEC50` | a distance-cull pass — entries beyond squared distance `0x86` are dropped from the viewer count and pushed |
+| `0x4EC1F0` | **region unload** — this function destroys its argument, freeing the record and evicting it from the hash. It is not an entry path |
+| `0x4EEC50` | a periodic distance cull — entries beyond squared distance `0x86` are dropped from the viewer count and pushed |
 
 Neither caller is reachable by name; both dispatch virtually off the same owner
 object that carries `+0x12C`.
@@ -161,9 +161,42 @@ On the client, the handler loops the entries and passes each pair unchanged to
 allocates a 0x1EA0-byte region object; the server's equivalent allocates 0x1E9C.
 The client then branches on region liveness into a spawn or despawn path.
 
-So a replacement server must emit `0x84` when a player crosses a region boundary,
-carrying that region's grid X and Y, and must let the client create the region
-object from them.
+So a replacement server must emit `0x84` when a region leaves a player's view,
+carrying that region's grid X and Y.
+
+An earlier version of this page said `0x4EC1F0` was the region *entered* path.
+That is wrong: it frees its argument.
+
+### The region object
+
+A region record is `0x1E9C` bytes server-side and `0x1EA0` on the client, built
+by `0x412D80(obj, X, Y, mode)`:
+
+| Offset | Size | Field |
+|---|---|---|
+| `+0x00`, `+0x04` | 4 each | grid X and Y |
+| `+0x20` | 1 | loaded flag, cleared by the unload path |
+| `+0xC8` | 1 | transient or reserved gate, initialised to 1. Unload, the distance cull and the lookup all require it to be zero |
+| `+0xC9`, `+0xCA` | 1 each | a grace countdown pair, reset to 1 and 1 by the sweep |
+| `+0xCD`..`+0x10C` | 64 | per-slot viewer counts, one byte per slot, saturating at 1 |
+| `+0x10D` | 1 | region-wide viewer counter |
+| `+0x110`..`+0x190F` | 0x1800 | 1536 block or tile entries |
+| `+0x191A`..`+0x1B19` | 0x200 | a 64×64 occupancy or dirty bitmap |
+| `+0x1D2C`, `+0x1D30`, `+0x1D34` | 4 each | a vector of 0x34-byte shared-edge entity records linking to the four orthogonal neighbours |
+| `+0x1D6C`, `+0x1D70` | 4 each | the viewer-sync list pointer and its pending count |
+| `+0x1E94` | 4 | deferred-respawn table present |
+
+Regions are created only by `0x4EBD90` — capped at 255 entries per hash bucket,
+with no LRU eviction — or adopted and replaced by `0x4EC080`. Unload is real and
+has three tiers, including a sweep that unloads everything in `0x4F2860` over a
+per-slot array at `mgr+0x984`. Keep-alive is driven by the viewer counts, an 8×8
+window check against the player's own grid cell, and a 60000 ms timer in
+`0x4EC540`.
+
+The distance cull runs from the network tick `0x4A0310` against each player's own
+grid cell at `player + 0x74`/`+0x78`, keeps the immediate neighbouring ring
+visible by measuring `|Δ| - 1`, and drops regions beyond squared distance
+`0x86` — a radius of about 12 regions, or 768 world units.
 seed, or `0x0B` was sent).
 
 ## Entities (server to client)

@@ -104,6 +104,48 @@ The `0xB5` snapshot spans `+0x14`, `+0x92`, `+0x93`/`+0x97`, `+0x99`,
 
 None of the four stat sources or the eight `0xB5` fields is named by the code.
 
+### Damage
+
+**HP is not immutable, and there is exactly one reducer: `0x48B110`** (1068
+bytes). It returns immediately if HP is already zero, clamps to the max-HP getter
+at vtable `+0x134`, then subtracts. Its signature is
+`(this, ushort damage, uint type, void* attacker, float x, float y, float z, uint flags)`.
+
+It has exactly two callers, both entity vtable slots — confirmed by reading the
+single `.rdata` occurrence of each pointer:
+
+| Caller | Address | Role | Vtable slot |
+|---|---|---|---|
+| `0x4975D0` | 375 B | the monster "on hit" override | Creature vtable `0x5291E4` slot `+0x24` |
+| `0x4ACF70` | 197 B | the player damage wrapper, sets dirty bit 0 on change | Player vtable `0x529DCC` slot `+0x74` |
+
+So damage always enters through a virtual call on the entity, never by writing
+`+0x58` directly.
+
+Others write `+0x58` but are not combat: `0x48B080` heals, `0x48B010` revives and
+broadcasts through world vtable `+0x160`, `0x4AD070` is a player stat setter that
+sets dirty bit 0 and is what makes packet `0xA2` carry the new HP, and a family of
+dword zeroes are constructor and destructor teardown.
+
+### Death
+
+When the subtraction lands on zero, `0x48B110` runs a three-step tail: it clears
+effects through vtable `+0xF4` (which for the player is `0xAD040`, cancelling
+effect slots 0 and 1 and clearing `+0x70` and the byte at `+0x42`), runs a
+knockback branch unless the damage type is 7, and finally calls vtable `+0x140`.
+
+**For a player that is the whole death reaction.** No despawn, no corpse, no
+respawn, no death packet. Player vtable `+0x158` is a bare `return`.
+
+The only respawn mechanic in the binary is the `respawn` console command, which
+requires HP zero and the byte at `+0x8C` clear, restores a saved spawn point and
+calls player vtable slots `+0xC8`, `+0x11C`, `+0x134` and `+0x13C`.
+
+**Monster death is a separate path and it does drop loot.** `0x497750` (1461
+bytes) is reached from the monster-tick and quest layer, not from the damage
+function. It walks a 7-byte record list, builds a `0x200`-byte item body and
+inserts it into the world through vtable `+0x154`.
+
 **Attributes.** `0x482E90` initialises an attribute table with 256 slots of
 52 bytes, and **no slot is named anywhere in the binary**. The five
 `attr*` strings — `attrsuffix`, `attrarmor`, `attrdamage`, `attrto`,
@@ -139,8 +181,43 @@ name gate is `0x47A800`, matching at most 16 bytes at quest `+0x60`.
 
 **Who emits `0xB7`.** Exactly one call site exists, in the server dump,
 through owner vtable slot `+0x164` inside `0x4014C0`. That function requires
-`*(char*)(entry+0x21) != 0`, snapshots `*(char*)(entry+0x22)`, nulls the entry
-and hands the byte to owner vtable `+0xD0` as a bool.
+**Who emits `0xB7`.** Owner vtable slot `+0x164` is `0x4A2630`, called by the
+entity-detail serializer `0x4016B0`. It is not the same slot as owner vtable
+`+0xD0` — that is `0x4C29C0`, which places an "Untitled" blueprint and does not
+send `0xB7`. An earlier note that `0x4014C0` hands a byte to `+0xD0` is
+superseded.
+
+### The quest event taxonomy
+
+The event object's virtual type query returns ids 0 through 8, and every rule in
+the table below is written against these:
+
+| Id | Event | Emitted by |
+|---|---|---|
+| 0 | Tick | the global tick |
+| 1 | PlayerTick | the per-player tick |
+| 2 | MonsterTick | a monster's presence or AI tick |
+| 3 | MonsterDamage | a player damaging a monster |
+| 4 | MonsterDied | a monster dying |
+| 5 | WorldUpdate | a world tick |
+| 6 | PlacedBlocks | a player placing a block |
+| 7 | CapturedPatternFrame | a pattern frame being captured |
+| 8 | PlayerCaughtObject | a player catching an object |
+
+Item combination (`0xA4`) and item use (`0xA1`) emit no quest event at all.
+
+**BossQuest's two events are now named.** Event 2 is the boss *present* tick: the
+id read at `monster + 0x184` must equal the id stored at `quest + 0x14`, and the
+boss's coordinates are tracked with a squared-distance gate of 2304. Event 4 is
+the boss *died* path, matched on the same id plus controller coordinates against
+the cached boss.
+
+**CreaturePatternQuest's log is the player's inventory.** The 56-entry 7-byte
+buffer at `player + 0x97` — the same 56 slot records the save file stores — is a
+rolling buffer the quest reads, and the markers `0x97` and `0x98` are
+crafted-item type bytes produced by the recipe function `0x484F80`. Entries are
+consumed and rotated by `0x4AC760` and `0x4AC6E0`. So that quest is checking what
+the player has crafted, not what has happened in the world.
 
 ### The six quest classes
 
@@ -150,8 +227,8 @@ type query and run their progress counters through the quest's own
 
 | Class | Vtable | `+0x28` | Size | Rule |
 |---|---|---|---|---|
-| `BossQuest` | `0x526408` | `0x40FE80` | 2859 | mode-keyed boss-fight state machine on events 2 and 4: matches the boss entity id at `this+0x14`, spawns arena props, tracks `this+0x2C` against the `+0x1C(0)` count, keeps a done flag at `this+0xC5`; on completion writes `*param_4 = 1` and clears `0xC5` |
-| `CreaturePatternQuest` | `0x526894` | `0x4475F0` | 516 | on event type 1 compares required count `this+0x2D` against `+0x1C(1)` and sets `*param_3 = 1` when reached; otherwise scans the 56-entry 7-byte event log for markers `0x97` and `0x98` |
+| `BossQuest` | `0x526408` | `0x40FE80` | 2859 | mode-keyed boss-fight state machine on events 2 (boss present, id at `monster+0x184` matched against `this+0x14`, 2304² arena gate) and 4 (boss died); spawns arena props, tracks `this+0x2C` against the `+0x1C(0)` count, keeps a done flag at `this+0xC5`; on completion writes `*param_4 = 1` and clears `0xC5` |
+| `CreaturePatternQuest` | `0x526894` | `0x4475F0` | 516 | on event type 1 compares required count `this+0x2D` against `+0x1C(1)` and sets `*param_3 = 1` when reached; otherwise scans the player's inventory records for crafted types `0x97` and `0x98` |
 | `DroppedItemsQuest` | `0x526EB4` | `0x456410` | 539 | on event type 0 completes when `this+0x28 == 0` or the done flag `this+0xA9` is set; until then mirrors a dropped item's position at `this+0x7C/+0x80` until it is collected |
 | `MainQuest` | `0x52726C` | `0x476780` | 7468 | ten-stage state machine on the stage byte `this+0x24`; spawns and removes named NPCs and structures (`campsite`, `stranger`, `raz`, `stonestruc`, `town`, `itemring1`), with distance gates of 1024.0, 144.0 and 36.0 squared |
 | `PatternQuest` | `0x527414` | `0x479340` | 5 | **trivial: `return 0;`** — no rule of its own, an always-not-complete stub |
@@ -223,5 +300,6 @@ player can run them.
   collision, an inert anchor pull and net-commanded moves. See
   [`entities.md`](entities.md) under "Creature behaviour".
 - No combat state machine beyond the stat bitfield.
+- Player death has no despawn, no corpse and no respawn — see "Death" above.
 - No crafting table: the `0xA4` combination is a fixed two-slot recipe
   dispatcher, and the blueprint system is a geometry store, not a recipe list.
