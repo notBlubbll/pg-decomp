@@ -148,9 +148,9 @@ The chunk object is `0x1E9C` bytes. Its tile pointer and size are `+0x24` and
 `+0x1D84` (version).
 
 Biome strips are not in the file. After a chunk loads, `0x4D45C0` computes them
-from the chunk coordinate and writes three 81-byte strips plus four summary
-dwords near the end of the chunk object. The per-byte biome encoding inside a
-strip was not decoded.
+from a structure lookup and writes three 81-byte strips plus four summary
+dwords near the end of the chunk object. Both the strips and the summary dwords
+are now decoded — see [`terrain.md`](terrain.md) under "Biome strips".
 
 ## world.klw
 

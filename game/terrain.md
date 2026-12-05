@@ -193,6 +193,76 @@ All of these are constants or one-threshold tests, never formulas:
 The vertical bounds used across the generator are `0x84C` and `0x84D`. The
 carve pass only subtracts 32.0 from the density field and does not touch ids.
 
+The two `0x84C` values written into sub-volumes 3 and 4 at header offset `+0xE`
+(lines 151320 and 151322) are **not block ids**. They are `undefined2`, a u16,
+and 2124 does not fit a block-id byte — it is a **top-Y bound** for those two
+sub-volumes, the same kind of wide slot as the y-min/y-max pair at `+8`. Both
+are written exactly once, are never read by that name anywhere, and are never
+overwritten: dead-but-set initialisers.
+
+## Fluids: water exists, lava does not
+
+The block-name function `0x484B70` names two fluids: **id `0x0D` is "water
+geyser"** and **id `0x0E` is "lava geyser"**.
+
+Water is real — `0x0D` is written by the decoration and feature emitters at four
+sites (`0x416200(rec, 0, 0x0D)` at lines 9014, 9059, 9349 and 13636).
+
+**Lava is dead code.** Id `0x0E` is never written anywhere in the server dump:
+no emitter passes it to `0x416200` or `0x416AB0`, and no store puts the byte
+into a block slot. A replacement server can skip lava entirely.
+
+The full set of block ids the server ever writes:
+
+| Id | Written at |
+|---|---|
+| `0` | air — line 151531, the second layer |
+| `1` | lines 151488 and 151316, terrain layer 0 and the surface split |
+| `2` | line 151491, the surface split |
+| `6` | line 151321, terrain layer 1 |
+| `7` | line 2488, "brown mushroom" |
+| `9` | line 4046, "flower" |
+| `0x0B` | lines 8953, 9235, 9289 |
+| `0x0D` | lines 9014, 9059, 9349, 13636 — water geyser |
+| `0x14` | lines 2272, 2614 |
+| `0x19` | lines 2654, 2686, 2901 |
+| `0x1A` | line 151323, terrain layer 5 |
+| `0x1E` | line 151512, the first layer |
+| `0x1F` | lines 2263, 3915 |
+| `0x24`, `0x25` | lines 48211, 48216, 48221 |
+| `0x33` | line 151318, terrain layer 2 |
+| `0x34` | line 151321, terrain layer 4 |
+| `0x1B` | line 151319, terrain layer 3 |
+| `0xFA` | the tree emitter `0x4D3C70`, leaves and logs |
+| `0xFF` | line 151855, the final sky cap |
+
+Nothing writes `0x0E` (lava), `0x0C`, `0x12`, `0x13`, `0x1C`, `0x1D` (the name
+"laservolt - NOT" exists but no emitter uses it) or `0x22`.
+
+### The 1-vs-2 surface split
+
+The two operands are both 0..15 counters, and the split is a vertical Y test:
+
+- `local_f3fc` is the **plane/cell index**, from `local_f3c8` which counts 15
+  down to 0. It strides a whole 9×17 plane of the density field (line 151384,
+  `local_f3bc = local_f3f0 + (int)local_f3fc + 0x99`) and enters the packed Y
+  with a 16× multiplier.
+- `local_f3b4` is the **within-cell sub-index**, from `local_f3d8`, which steps
+  the innermost 17-entry axis and is the 1/16 interpolation fraction.
+
+The rule is `packed_Y >= 0x5C → id 2, else id 1`. Raw bytes confirm both the
+constant and the polarity: `83 f8 5c` + `0f 9d` (`cmp eax,0x5c; setge`) at
+VA `4CC2C1`, then `push 2` / `push 1` at the emit. Note the decompiled
+multiplier reads `*4` while the raw code shifts by 16 and adds `2*ebx`; use the
+raw form if you need bit-exact reproduction.
+
+## Permutation shuffle range
+
+The shuffle in `0x4A8510` calls `0x4053B0` with **EAX = `0xFF` = 255**, set by a
+literal `mov eax,0xFF` immediately before the call. The draw range is
+`[0x00, 0xFF]`, matching the loop bound, and the result is masked with `0xFF`
+before use.
+
 ## Block ids and their names
 
 There are two tables and only one of them carries names.
@@ -336,10 +406,5 @@ terrain world type. The world-type question is being re-checked separately.
   same number.
 - Which noise field produces the per-cell layer weights, so the six material
   classes can be identified rather than guessed.
-- The `0x84C` u16 slots at header offset +14 of sub-volumes 3 and 4 — two bytes
-  past the id byte, so they are probably not ids.
-- The exact operand roles of the 1-vs-2 surface split.
-- The exact upper bound used by the permutation shuffle.
-- Lava placement, and whether any emitter writes a water flag.
 - The per-byte meaning of the three biome strips from `0x4D45C0`.
 - The exact upper bound used by the permutation shuffle.

@@ -26,9 +26,9 @@ is; otherwise it is inflated.
 
 ```
 offset 0    0x80
-offset 1    one byte, meaning not confirmed
+offset 1    not written by the server: uninitialised stack data
 offset 2    u16   sequence number
-offset 4    u32   low byte is passed to the chunk processor; full meaning not confirmed
+offset 4    u32   low byte is the record count; the upper 3 bytes are never written
 offset 8    u32   total length of the data being sent
 offset 12   u32   uncompressed length of the record buffer
 offset 16   up to 488 bytes of data
@@ -40,20 +40,27 @@ Total wire size is at most 504 bytes.
 |---|---|---|
 | 8 | server and client | length of the data: the client allocates this many bytes |
 | 12 | server and client | uncompressed size: the client allocates this for the inflated output |
-| 4 | client only | low byte is handed to the chunk processor; its meaning is not known |
-| 1 | neither | not known |
+| 4 | client and server | low byte is the record count, written with `CONCAT31` so only the low byte is stored |
+| 1 | server | **never written.** Uninitialised stack data, copied into the packet and read by nobody |
+
+The server writes the type byte alone at offset 0 and nothing at offset 1, in
+this packet and in every other packet this builder emits. So offset 1 is padding
+the compiler placed freely, not a field.
 
 ## Continuation (0x81)
 
 ```
 offset 0    0x81
-offset 1    3 bytes, meaning not confirmed
-offset 4    4 bytes, not read by the client
+offset 1    not written by the server: uninitialised stack data
+offset 2    u16   sequence number
+offset 4    u32   this fragment's payload length, as a full 32-bit write
 offset 8    data
 ```
 
-There is **no fragment-size field**. The client copies 488 bytes, or only the
-bytes that remain if fewer than 489 are left.
+There is **no fragment-size field** on the client's side — it copies 488 bytes,
+or only the bytes that remain if fewer than 489 are left. The server does write
+the real length at offset 4 as a full dword (`min(remaining, 0x1E8)`), so the
+field exists on the wire but is unused by the client.
 
 ## Reassembly on the client
 

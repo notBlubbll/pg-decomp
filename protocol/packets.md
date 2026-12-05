@@ -124,7 +124,22 @@ The server function that builds each of these packets is listed in
 | `0xB3` | 10 | WorldEventB3 | `[B3][3 bytes][u32][u16]` |
 | `0xBB` | 16 | WorldEventBB | `[BB][3 bytes][u32][u32][u32]` |
 
-A world init of only 16 bytes means the handshake went wrong (missing world
+## The `0x84` visibility queue
+
+`0x84` is sent by `0x4A33A0`, which reads a per-player queue whose begin pointer
+is at `owner + slot*0x10 + 0x8448` and whose end is at `+0x844C`. Entry count is
+`(end - begin) / 8`, so **entries are 8 bytes**, truncated to one byte into
+packet offset 4 and copied verbatim from offset 5. The sequence comes from
+`owner + slot*4 + 0x5AC4 → +0x10`. The queue is cleared after the send, and the
+sender bails out when the slot at `owner + slot + 0x5484` is inactive.
+
+`0x4A3240` pushes into that queue, storing exactly `(param_1, param_2)` as the
+two 32-bit halves of the entry, with a dedupe check against entries already
+present, and an early flush through owner vtable slot `+0x12C` when the queue
+reaches 0xA0 bytes (20 entries).
+
+**What the two halves mean is not yet known.** No caller of `0x4A3240` has been
+traced, and no other function in the dump reads or writes offset `0x8448`.
 seed, or `0x0B` was sent).
 
 ## Entities (server to client)
