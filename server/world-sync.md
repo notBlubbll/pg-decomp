@@ -251,7 +251,7 @@ set of internal timers:
 | player save | 120000 ms |
 | register with the login host | 600000 ms |
 | check-server retry | 500 ms |
-| region save-queue push | 60000 ms, counted down in the tick and pushed when it expires |
+| auth deadline | 20000 ms in the original, 120000 ms in the patched build |
 
 The cull being one slot per 2000 ms is the one that surprises: a full pass over
 every player takes roughly two minutes, not one tick.

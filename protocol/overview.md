@@ -53,15 +53,19 @@ the real game is directly readable.
 
 ## Are the analysed binaries patched?
 
-**Yes, and more than expected. Both `pgCore.dll` and `PangenesisServer.exe` in `GAME\`
-are patched, and the client patch is an auth-bypass hardpatch, not a host rename.**
+**Yes, and both of them.** The original host was `pangenesisgame.com` and the original
+routes were `/login/*.php`.
 
-The original host was `pangenesisgame.com` and the original routes were `/login/*.php`.
+**An unpatched dedicated server exists**: `C:\Users\User\Downloads\pangenesisserver.zip`
+contains `PangenesisServer.exe` (1,360,896 bytes, MD5 `8A13934B1F70A9BCBFEBDF8341EFDA00`)
+plus `data/strings.xml`. It differs from the patched `GAME\` copy in only 292 bytes
+across 13 runs — four of which are code. That difference is the server's patch set, so
+the server layer is now fully known. See [`../hooks/patch-points.md`](../hooks/patch-points.md)
+for the decode, which reverses two values this page carried earlier.
 
-An unpatched copy of the client exists in the tree as **`temp_verify.exe`** — the same
-2,762,240 bytes as `GAME\pgCore.dll`, containing `pangenesisgame.com`, `/login/` and
-`.php`. Diffing the two recovers the entire patch set: 1007 differing bytes in 64
-contiguous runs, of which **31 are code edits in `.text`**.
+An unpatched copy of the client also exists in the tree as **`temp_verify.exe`** — the
+same 2,762,240 bytes as `GAME\pgCore.dll`, containing `pangenesisgame.com`, `/login/` and
+`.php`. Diffing the two recovers the client's entire patch set.
 
 The full list is in [`../hooks/patch-points.md`](../hooks/patch-points.md). In summary
 the `.text` edits force offline-mode UI flags, suppress the `hudmultoffline` and

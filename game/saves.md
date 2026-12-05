@@ -315,29 +315,39 @@ Lookup is an exact, case-sensitive name match. The writer emits
 | `serverworld` | `world` | non-empty and at most 16 characters. This is the directory name |
 | `serverpassword` | empty | at most 20 characters, stored with a flag |
 | `serverport` | 42777 | kept only if 1 to 65535, else reset to 42777 |
-| `servermaxplayers` | 100 | kept only if 1..100 |
+| `servermaxplayers` | 64 | kept only if 1..63 |
 | `servername` | empty | non-empty and at most 32 characters |
 | `visiblelan` | on | set only when the value is exactly `yes`; any other value clears it |
 | `language` | `eng` | non-empty, at most 62 characters |
 
-### `servermaxplayers` is never clamped to the 64-slot table
+### `servermaxplayers` in the original build
 
-The value is validated only to 1..100 and then stored as a single byte at
-`server + 0x10584` (`0x4161` in the dword-indexed constructor at line 116092).
-No clamp to 64 exists anywhere. The consequences are worth knowing:
+In the **unpatched** binary the default is **64** and the validation range is
+**1..63** — the store at `0x04DBA5` is `mov byte [ebp-0x228], 64` and the clamp at
+`0x04DBE7` is `cmp edx, 0x3F` (63). That agrees exactly with the 64-slot player
+table.
 
-- Configured 65..100: the soft "server full" check can never fire, because the
-  live count can never exceed 64. The hard cap is the 64-slot array alone.
+The patched build changed both to `100` and `cmp edx, 0x63` (99), which is what
+produced the inconsistency described below. A replacement server should ship the
+original numbers.
+
+For reference, the patched behaviour that was documented here earlier:
+
+The value was validated only to 1..100 and stored as a single byte at
+`server + 0x10584`. No clamp to 64 existed. The consequences:
+
+- Configured 65..100: the soft "server full" check could never fire, because the
+  live count could never exceed 64. The hard cap was the 64-slot array alone.
 - Configured exactly 64: the guard at line 117628 is
-  `*(char*)(this+0x10584) != '@'`, and `'@'` is `0x40`, so the count check is
-  skipped entirely. Again the cap comes only from slot exhaustion.
-- Configured 1..63: the check fires normally when the live count reaches the
+  `*(char*)(this+0x10584) != '@'`, and `'@'` is `0x40`, so the count check was
+  skipped entirely.
+- Configured 1..63: the check fired normally when the live count reached the
   value.
 
 The slot scan itself is a hard 64: the connect handler loops `uVar8 < 0x40` over
 the slot flags at `this+0x5444` and the name-taken flags at `this+0x5484`, and
-the parallel per-slot arrays are all 64 entries. So a replacement server that
-copies this behaviour must build 64 slots regardless of the configured number.
+the parallel per-slot arrays are all 64 entries. So a replacement server must
+build 64 slots regardless of the configured number.
 
 The client side is narrower and separate: it validates 1..64 with a default of
 `0x40`.

@@ -83,10 +83,13 @@ to the login host as `server=<id>`.
 
 After the second accept the server begins sending world data to that slot.
 
-If a slot sits in an auth state other than `0` for **120 seconds**, the server gives
-up: it sends a 19-byte `0A 06` disconnect and logs that the player took too long to
-load or to authenticate. An earlier note here said 20 seconds; the timeout is checked
-against a per-slot deadline 120000 ms in the past, not 20 s.
+If a slot sits in an auth state other than `0` for **20 seconds** in the original
+build, the server gives up: it sends a 19-byte `0A 06` disconnect and logs that the
+player took too long to load or to authenticate.
+
+The deadline check is `add ecx, 0x4E20` — 20 000 ms. The patched build changed that
+immediate to `0x1D4C0` — 120 000 ms — which is the 120 s figure this page carried
+before the unpatched binary was found. Use 20 s.
 
 ## Heartbeats to the login host
 

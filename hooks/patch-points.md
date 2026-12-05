@@ -126,14 +126,60 @@ was not verified.
 more bytes on. `0x46BF78` forces `[obj+0x40]` to zero. `0x46C653` NOPs out one
 enable-set.
 
+## The server patch set
+
+An unpatched dedicated server exists: **`C:\Users\User\Downloads\pangenesisserver.zip`**
+contains `PangenesisServer.exe` (1,360,896 bytes, MD5 `8A13934B1F70A9BCBFEBDF8341EFDA00`)
+plus `data/strings.xml`. It carries `pangenesisgame.com` and `/login/*.php`, and none of
+the patched strings. **It differs from the patched `GAME\` copy in only 292 bytes across
+13 runs — four of which are code.**
+
+That difference *is* the server's patch set, so it is listed here rather than lost.
+
+### The four code bytes
+
+| VA | Original | Patched | Meaning |
+|---|---|---|---|
+| `0x04DBA5` | `C6 85 D8 FD FF FF 40` | `... 64` | `mov byte [ebp-0x228], 64` → `100` — **the max-players default**, 64 to 100 |
+| `0x04DBE7` | `83 FA 3F` | `83 FA 63` | `cmp edx, 0x3F` → `cmp edx, 0x63` — **the max-players clamp**, 63 to 99 |
+| `0x0A04E3` | `81 C2 20 4E 00 00` | `81 C2 C0 D4 01 00` | `add edx, 0x4E20` → `add edx, 0x1D4C0` — **20 000 to 120 000 ms** |
+
+### The string and data runs
+
+- `pangenesisgame.com` → `pg-auth.znw-gam.es`
+- `login/regserver.php` → `auth/regserver.pan`
+- `login/checkserver.php` → `auth/checkserver.pan`
+- Two 76-byte runs that **add a `User-Agent: Pang...` header** the original does not send.
+- A three-name whitelist in `.data` rewritten from `DuFfY`, `sunnyjum`, `ben` to
+  `Blubbll`, `Admin` and empty. This is the `giveitems` name whitelist.
+
+### Behavioural corrections this forces
+
+Two values throughout this repo were taken from the patched binary and are wrong for
+the original:
+
+| Value | Documented | Original |
+|---|---|---|
+| `servermaxplayers` default | 100 | **64** |
+| `servermaxplayers` range | 1 to 100 | **1 to 63** |
+| Auth timeout | 120 000 ms | **20 000 ms** |
+
+The 64-slot cap and the 100 limit are inconsistent *only because of the patch*. The
+original shipped 64 slots and a 63 limit, which agrees. A replacement server should
+use the original numbers, not the ones this repo carried before this page was written.
+
+The bundled `data/strings.xml` differs by 30 lines; the patch adds `fav_znw` and
+`hudok_znw`. It does **not** name the block ids, so that gap is unaffected.
+
 ## What is NOT patched
 
 The game protocol. Packet IDs, their layouts, the reliable transport, chunk
-streaming, entity serialization and the world-sync channels are all untouched. The
-patch is confined to the auth and UI layer.
+streaming, entity serialization and the world-sync channels are all identical —
+only 4 bytes of the server's 1.1 MB of code changed, and none of them touch
+protocol handling.
 
-The **server** binary also carries the host and route patch, but no unpatched server
-was available to diff, so its code patches are unknown. That is a real gap.
+The **client** patch is far larger: 31 `.text` runs and about 24 logical edits, plus
+the auth-bypass hardpatch. See the section above.
 
 ## Caveats
 
