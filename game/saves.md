@@ -62,14 +62,41 @@ The facing byte is `round((angle / pi) * 128 + 256.5)`, so it covers a full
 turn in 0 to 255 with 180 degrees at 128.
 
 The 64-record block is stored per record as 45 of 48 bytes; the skipped byte is
-reconstructed on load. Nothing in this serializer names it.
+The 64-record block is stored per record as 45 of 48 bytes; the skipped byte is
+reconstructed on load.
 
-An earlier guess that this block holds quest flags is now **disfavoured**.
-Offset `0x199` — the only save offset any quest code touches — has exactly two
-readers in the whole server dump, both inside `0x4C5150`, the `0xA4` item
-combination handler. There it is the seventh byte of a 7-byte item record,
-written straight back unchanged. No quest function reads it. The byte at
-`0x199` in the sample file is an item attribute, not a quest flag.
+**The 64 records are the player's nav waypoint list**, not quest flags and not
+an entity list. The array is 64 records of 48 bytes at `player + 0x2FC`,
+allocated and maintained by `0x4AD330` from the `nav add <name>` and
+`nav remove <n>` console commands. An earlier guess that this block held quest
+flags is now disfavoured for a second time: payload offset `0x199` has only two
+readers in the whole server dump, both inside the `0xA4` item-combination
+handler where it is item-record data.
+
+One in-memory record of 48 bytes:
+
+| Record offset | Size | Field |
+|---|---|---|
+| `+0x00` | 1 | in-use byte: 1 = occupied, 0 = empty |
+| `+0x01` | 1 | derived clean flag, **not saved**; recomputed on load as `(byte0 == 0)` and set to 1 after the `0xAA` sync packet |
+| `+0x02`..`+0x21` | 32 | waypoint name, copied from the chat argument's 32-byte buffer; a duplicate name overwrites in place |
+| `+0x22`..`+0x23` | 2 | padding, never written and never saved |
+| `+0x24` | 4 | position component |
+| `+0x28` | 4 | position component |
+| `+0x2C` | 4 | position component, plus half of the entity's `vtable +0x54` height on load |
+
+The three skipped bytes per record are offsets `+1`, `+0x22` and `+0x23`, which
+is exactly why the serializer stores 45 of 48. The block runs from payload
+`0x199` to `0xCD9`, where the next field begins.
+
+In the sample `Blubbll.klp` all 64 records are zero — that player has no saved
+waypoints. Sanity anchors around the block: the bytes just before it are the
+flag `+0x42`, the health `+0x58` and the stat `+0x31C`, and the bytes just after
+it are the dwords at `+0x358`, `+0x35C` and `+0x360`.
+
+The `0xAA` packet walks this array and emits one packet per occupied, unsynced
+entry, carrying the entry index, the dword at `+0x24`, the dword at `+0x2C` and
+a word derived from the name. The `+0x28` dword is stored but not sent.
 
 There is **no health field** in the player save. The ushort at `0xCE1` with
 default `0x1000` is the only value that looks like a pool.

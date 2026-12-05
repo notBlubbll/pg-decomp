@@ -59,6 +59,7 @@ Player past `+0x18B`:
 |---|---|
 | `+0x97` | 56 inventory records of 7 bytes |
 | `+0x1A1` | held-item record (inventory slot 38) |
+| `+0x2FC` | pointer to the 64-record nav waypoint list, 48 bytes per record. See [`../saves.md`](saves.md) |
 | `+0x300` | index of the held record |
 | `+0x316` | byte, compared against an item byte |
 

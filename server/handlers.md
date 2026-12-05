@@ -67,7 +67,7 @@ does nothing.
 | 20 | `0x49EF35` | `0xA4` | 6 | equipment or item combination | `0x90` |
 | 21 | `0x49EF07` | `0xA7` | 6 | sets the player byte at `player + 0x316` | none |
 | 22 | `0x49EF63` | `0xAB` | 6 | view distance | `0xAC` |
-| 23 | `0x49EF8D` | `0xB0` | 20 | spawn or enter a vehicle entity | see below |
+| 23 | `0x49EF8D` | `0xB0` | 20 | spawn or enter a box-range entity | see below |
 | 24 | `0x49F00E` | `0xB1` | 8 | move an item into a container | none from the handler |
 | 25 | `0x49F076` | `0xB8` | 6 | use an item by id | none |
 | 26 | `0x49F0DB` | `0xB9` | 8 | use an item by id with an action byte | none |
@@ -111,8 +111,16 @@ If validation fails, the server sends `0x95`.
 ### `0x86`: interact
 
 A 20-byte packet. The handler calls `0x4C3A70`, which applies the same distance
-check as `0x85` and, if a flag in the connection object is set, skips the
-check. The meaning of that flag is not confirmed.
+check as `0x85` with a 100.0 squared-distance limit, but with an extra gate keyed
+on a **bit 0x2000 (bit 13) of the 16-bit field at object offset +8**.
+
+That bit does not skip the distance check. It overrides the entity-type gate:
+when set, the handler forces the type code to `-2` and carries a byte from
+offset +10 of the same object into the call, bypassing the normal
+`{5, 2, -2, -3, -4, -5}` type test. When clear, the type test runs first and the
+distance test applies. The setter of that bit was not found in either binary, so
+it may be script-driven. An earlier version of this page said the flag skipped
+the check; that was wrong.
 
 ### `0x87`: chat and console commands
 
@@ -141,13 +149,37 @@ player's stored action record, then calls `0x4C47F0`, which stores it at
 
 ### `0x8F`: player action with target
 
-A 20-byte packet. The handler copies four 4-byte payload words and decodes
-only bytes 14 to 17: two small bit fields, one byte and one flag. It calls
-`0x4C45B0`, which checks the player's zone and may send a `0x9E` block update.
+A 20-byte packet. The **client builder is `0x528300`** (288 bytes), and the full
+20-byte layout is now known from that side, which corrects the earlier note that
+only bytes 14 to 17 carried data:
+
+| Offset | Size | Source on the client |
+|---|---|---|
+| 0 | 1 | `0x8F` |
+| 1 | 1 | never written |
+| 2 to 3 | 2 | sequence, from `conn+0x10D48 → +0x10` |
+| 4 to 7 | 4 | `param_2`, a dword argument |
+| 8 to 11 | 4 | `param_3`, a dword argument |
+| 12 to 13 | 2 | `param_1[1] \| ((param_1[2] & 0xF0) << 4)` |
+| 14 | 1 | `(param_1[3] >> 2 & 0x30) \| (param_1[2] & 0xF)` |
+| 15 | 1 | `param_1[3] & 0x3F` |
+| 16 | 1 | `param_1[4]` |
+| 17 | 1 | `param_1[5] >> 7`, a single top bit |
+| 18 | 1 | `param_4` |
+| 19 | 1 | never written |
+
+On the server the handler copies the payload into a local struct and reads **all
+four dwords**, then splits each byte out: byte 12 feeds a bit field, byte 13 is a
+flag that sets or clears bit `0x8000` of a local, and byte 14 is passed to the
+reject helper `0x4A45E0`. Bytes 15 and 18 to 19 are unused by the server. The
+call goes through owner vtable slot `+0x90`, which is almost certainly
+`0x4C45B0` — it takes an entity id byte and accepts the same
+`{5, 2, -2, -3, -4, -5}` type set.
 
 The server does not treat `0x8F` as a position update, so the earlier layout
-`[8F][seq][x][y][z][yaw]` is wrong. What the client puts in the other bytes is
-not yet known.
+`[8F][seq][x][y][z][yaw]` is wrong. Note also that `0x528300` is the exact
+builder; the earlier guess of `~0x5282B0` was off by `0x50`, and `0x5282B0` is a
+hash-map lookup, not a packet builder.
 
 ### `0x91`: move inventory item
 
@@ -159,8 +191,6 @@ not yet known.
 
 Calls `0x4C4810`, which moves or swaps the stacks and sends an inventory
 update `0x90`.
-
-### `0x92`: drop item
 
 | Offset | Size | Meaning |
 |---|---|---|
@@ -204,6 +234,14 @@ stored outline. More than 32 points drops the packet.
 
 A 20-byte packet. It carries the same two 12-bit values as `0x98` and rebuilds
 the stored outline through `0x4C2910`. No validation and no reply.
+
+**The place handler's store is refuted.** `0x4C2910` is a three-argument
+wrapper with no store to `player + 0x234` anywhere in its body: `param_1` is
+unused, `param_2` is a slot handed to owner vtable `+0x5C`, and `param_3` must
+be zero before it calls owner vtable `+0xF4` and then `0x438EA0`. The store at
+`player + 0x234` belongs to **`0x4C2950`**, which zeroes `+0x234`, `+0x238` and
+`+0x23C` when freeing the outline pair. So the blueprint outline is proven only
+for `0x4C28C0`, and the place path ends in a cleanup function, not a store.
 
 ### `0x9F`: state update
 
@@ -292,15 +330,29 @@ A 20-byte packet.
 
 | Offset | Size | Meaning |
 |---|---|---|
-| 4 | 4 | base coordinate A |
-| 8 | 4 | base coordinate B |
-| 16 | 1 | bits 0 to 5: offset for A; bits 6 and 7: orientation |
-| 17 | 1 | bits 0 to 5: offset for B; bit 6: a flag |
+| 0 to 3 | 4 | unused by the handler |
+| 4 to 7 | 4 | base value A, an index or entity |
+| 8 to 11 | 4 | start of the second axis |
+| 12 to 15 | 4 | a float or other value |
+| 16 | 1 | bits 0 to 5: extension for A, so the end A is `byte4 + (byte16 & 0x3F) + 1`; bits 6 and 7: the **2-bit orientation** |
+| 17 | 1 | bits 0 to 5: extension for the second axis, so its end is `byte8 + (byte17 & 0x3F) + 1`; bit 6: a boolean flag |
+| 18 to 19 | 2 | unused |
 
-Calls `0x4C29C0`. The player must be holding an item whose type byte is `0x8C`.
-The function creates a new entity from the held item's id. The meaning of the
-orientation bits and the flag is not confirmed, and whether the new entity is
-broadcast to other players was not traced.
+Calls owner vtable slot `+0xD0` (previously read as `0x4C29C0`) with the base
+value, the two computed end values, both start values, the 2-bit orientation and
+the boolean, plus the connection slot index. The player must be holding an item
+whose type byte is `0x8C`, and the call creates a new entity from the held item.
+
+**This is a box or range command, not a movement or orientation packet.** The
+"orientation bits" are a 2-bit field at byte 16 bits 6 and 7, passed as the sixth
+argument, alongside a boolean at byte 17 bit 6. The slot `+0xD0` implementation
+was not identified from the decompiled text, so whether the new entity is
+broadcast to other players is still unproven — the handler itself performs no
+send. The client's length table gives `0xB0 = 20` bytes, so both directions use
+the same shape, but no sender was traced.
+
+The previous note attached the blueprint-place description here. `0x4C29C0` is
+not the blueprint handler; see the outline and place handlers below.
 
 ### `0xB1`: move item into container
 
@@ -339,9 +391,11 @@ wrong.
 
 ### `0x0B`: client disconnect
 
-The code calls a function that returns immediately. So a client sending `0x0B`
-does not trigger the leave routine from here. The real leave routine is
-`0x4A4810` at owner slot `+0x17C`.
+The code calls a function that returns immediately. That is the per-packet
+helper. The dispatcher's own `0x0B` case **does** call the leave routine
+unconditionally, through owner vtable slot `+0x17C`, after it has matched the
+packet's source address and port to a connection slot. So a client can leave by
+sending `0x0B`.
 
 ### `0xBD`: connect probe
 
@@ -351,7 +405,18 @@ name and server full, then sends an 8-byte accept or refuse.
 
 ## Leaving the game
 
-`0x4A4810` runs when a player leaves:
+`0x4A4810` has no direct callers anywhere in the dump; it is reached only
+through owner vtable slot `+0x17C`. Five call sites:
+
+| Trigger | Function | Guard |
+|---|---|---|
+| packet `0x0B` | the dispatcher `0x49E0F0`, `case 0x0B` | unconditional once the sender is matched to a slot |
+| server stop | `0x49DDD0` | on the "Stopping server..." loop; each occupied slot gets a 0x13-byte farewell datagram first |
+| admin or console kick | `0x49D570` | name lookup in the slot-name table at `+0x8968`, guarded by the permission check at slot `+0x16C` |
+| ack counter / timeout | `0x49F3A0` | when `slot+0x27D0` reaches the expected value at `slot+0x2790` |
+| auth token rejection | `0x4A1F20` | when `0x4A6F60` returns zero for that slot |
+
+`0x4A4810` itself runs when a player leaves:
 
 1. Asks the player object for its save buffer and writes it as a `.klp` file.
 2. Sends packet `0x8C` to every other connected player so they remove the
@@ -361,9 +426,16 @@ name and server full, then sends an 8-byte accept or refuse.
 
 ## Still open
 
-- What actually triggers `0x4A4810`, since the `0x0B` handler does not.
-- What the client puts in the unused bytes of `0x8F`.
-- The meaning of the orientation bits in `0xB0`.
+- The setter of the `0x86` flag bit `0x2000` at object offset +8, and the byte
+  at +10 of the same object.
+- Owner vtable slot `+0xD0` (the `0xB0` action handler) and whether it
+  broadcasts to other players.
+- The identity of the object holding the `0x86` flag test.
+- The owner-vtable slot mapping for `0x4C45B0` from the `0x8F` handler.
+
+The client's unused bytes in `0x8F` and the orientation bits in `0xB0` are both
+settled — see those sections above. What triggers `0x4A4810` is settled too: the
+dispatcher's `0x0B` case does call it, contrary to an earlier note.
 
 The argument word of `0xA1` and the mode table of `0xA4` are both settled:
 the `0xA1` word is unused by the handler, and modes 0 to 7 of `0xA4` match the

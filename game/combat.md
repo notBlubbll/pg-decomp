@@ -77,8 +77,13 @@ The two handlers store and rebuild a stored outline on the player:
 | `0x98` outline | `0x4C28C0` | stores the record at `player + 0x234` |
 | `0x99` place | `0x4C2910` | rebuilds the same record |
 
-The exact ESI setup of the place handler is unverified, so the store is proven
-only for the outline handler.
+**The place handler's store is refuted.** `0x4C2910` is a three-argument wrapper
+with no store to `player + 0x234` anywhere in its body: `param_1` is unused,
+`param_2` is a slot handed to owner vtable `+0x5C`, and `param_3` must be zero
+before it calls owner vtable `+0xF4` and then `0x438EA0`. The store at
+`player + 0x234` belongs to **`0x4C2950`**, which zeroes `+0x234`, `+0x238` and
+`+0x23C` when freeing the outline pair. So the blueprint outline is proven only
+for `0x4C28C0`, and the place path ends in a cleanup function, not a store.
 
 ## Health and stats
 
@@ -199,7 +204,7 @@ for slot `-1`, so it is console-only.
 | `exit`, `quit`, `stop` | console | stops the server |
 | `threaddebug` | — | |
 | `blueprint`, `pattern` | any slot | |
-| `nav add <name>`, `nav remove <n>` | any slot | |
+| `nav add <name>`, `nav remove <n>` | any slot | `nav add` stores a 32-byte name plus the player position in a 64-entry waypoint list at `player + 0x2FC`; `nav remove` zeroes one record. See [`saves.md`](saves.md) |
 | `quest <id>`, `cancelquest` | any slot | |
 | `giveitems` | any slot | |
 | `respawn` | any slot | |

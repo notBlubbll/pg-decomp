@@ -193,10 +193,70 @@ All of these are constants or one-threshold tests, never formulas:
 The vertical bounds used across the generator are `0x84C` and `0x84D`. The
 carve pass only subtracts 32.0 from the density field and does not touch ids.
 
+## Block ids and their names
+
+There are two tables and only one of them carries names.
+
+**The `0x34`-stride registry** at `world + 0x74B` is a live lighting and
+occlusion cache. It holds no name and no string-table key — every field the code
+touches is render state: a flags byte at `+0xC` (solid, sky-transparent,
+passability), an occlusion byte at `+0x2C` and a light nibble at `+0x2D`.
+
+**The `0x1E`-stride definition table**, built by `0x43BB70`, is where names
+attach. Each record is a 4-byte block id, flag bytes, and a 6-slot array of
+packed face-material words. The base-material entries live there: `0x1A` at
+`server:51069`, `0x1B` at `51081`, `0x33` at `51270`, and `0x34` immediately
+after `0x35` at `51284`.
+
+Names come from the **client's material catalogue**, filled by `0x463B60` as a
+fixed list of `0x18`-stride slots at client-object `+0x6E0`, each a 16-byte key
+plus a null:
+
+```
+0 stone      1 dirt      2 grass      3 grassside  4 bark      5 leaves
+6 sand       7 snow      8 redrock    9 wood      10 stonebricks  11 water
+12 lava     13 stoneslabs 14 web      15 sandlip  16 grastuft  17 digoverlay
+18 grating  19 hud      20 crackoverlay 21 carpet 22 entities 23 entities2
+24 waterfall 25 volrock  26 snowside  27 trim     28 face     29 mudbricks
+30 metaltri  31 sign     32 darkbricks 33 darkslabs 34 crushblock 35 darksnowside
+36 ice      37 title    38 stonepillar 39 metalfloor 40 bordertile 41 whitetile
+42 blacktile 43 metal    44 stonetiles 45 gridoverlay 46 metaldetail 47 leather
+48 skin     49 fur      50 scales    51 lumpy    52 sandside  53 cactus
+54 nobuild  55 nobuildiron
+```
+
+Only two of the ids the generator writes resolve through `strings.xml`: `1` →
+`dirt` and `6` → `sand`. The rest are internal texture keys with no `strings.xml`
+entry at all:
+
+| Layer id | Catalogue key | `strings.xml`? |
+|---|---|---|
+| `1` | `dirt` | yes |
+| `6` | `sand` | yes |
+| `0x1A` (26) | `snowside` | no |
+| `0x1B` (27) | `trim` | no |
+| `0x33` (51) | `lumpy` | no |
+| `0x34` (52) | `sandside` | no |
+| `0x0F` (15) | `sandlip` | no |
+| `0x10` (16) | `grastuft` | no |
+| `0x2F` (47) | `metaldetail` | no |
+| `0xFA` (250) | — | no default name; the catalogue's fixed init stops at index 55 |
+
+**Read that table with the caveat attached.** The catalogue index and the block
+id are *inferred* to be the same number. What is proven is that the `0x34`
+record holds no name, that the `0x1E` definition record is an id plus packed
+face-material words in the catalogue's range, and that the client catalogue is
+the only name table in the binary. What is **not** proven is any code that
+performs the `id → catalogue[id]` lookup. Do not treat the mapping as verified
+until that lookup is found.
+
+**The six material classes are not named anywhere.** No code or string names a
+class for layers 0 to 5. The only generic category strings are `buildmat`
+("Building material") and `unknownmat` ("Unknown material"). A replacement
+server must pick its own class names.
+
 Layer 3, `0x1B`, is the same block type the decoration pass keys on, which
 confirms the two passes are reading one consistent block registry.
-
-## Chunk object
 
 ## Chunk object
 
@@ -257,38 +317,6 @@ The earlier note that these were "computed from the chunk coordinate" was too
 simple: the coordinate is only the cache key, and the content comes from a
 structure record.
 
-Three 81-byte biome strips and four summary dwords are computed at load by
-`0x4D45C0` and written near the end of the object; they are not stored in the
-file.
-
-### Biome strips
-
-`0x4D45C0` first resolves a **structure** out of a cached 8-slot region table at
-`this+0x470`, keyed by `regionX = param_1 >> 4` and `regionZ = param_2 >> 4`, and
-only then fills three 81-byte strips by walking a 9×9 grid over the 64×64 chunk
-at 8 blocks per sample, from three re-initialised noise channels:
-
-| Offset | Strip | Per-byte layout |
-|---|---|---|
-| `+0x1D88` | 1 | top 2 bits = table **row**, low 6 bits = blend weight 0..63 |
-| `+0x1DD9` | 2 | top 2 bits = table **column**, low 6 bits = blend weight |
-| `+0x1E2A` | 3 | palette selector: below `0x30` one 9-float constant set with a fade in over `0x1F`..`0x30`, at or above `0xD0` a second set with a fade over `0xD0`..`0xE1`, and the base record in between |
-
-The two 2-bit selectors combine into one of **16 entries of a 4×4 table at
-`world+0x2614`**, each entry 112 bytes, and the low-6-bit weights drive a
-bilinear blend. The consumer is `0x4D5010`, which reads
-`strip1[i] >> 6` for the row and `strip2[i] >> 6` for the column and then
-`*(undefined4 **)(param_1 + 0x2614 + ((uint)bVar8 + (uint)bVar9 * 4) * 4)`.
-
-The four dwords at `+0x1E7C`..`+0x1E88` are **(type/id, originX, originZ,
-sizeX | sizeZ<<8)** — a structure descriptor, not biome data. The consumer uses
-them to position the strips in world space, which means the strips are
-per-**structure-cell** entries rather than per-world-chunk biome data.
-
-The earlier note that these were "computed from the chunk coordinate" was too
-simple: the coordinate is only the cache key, and the content comes from a
-structure record.
-
 ## Landmarks and structures
 
 Structures are placed by the pattern system described in
@@ -303,9 +331,11 @@ terrain world type. The world-type question is being re-checked separately.
 
 ## Still open
 
-- Which material class each of the six layers represents, and what the six ids
-  are named in the block registry (the registry is reachable at
-  `id * 0x34` from `DAT_0053937c`; the id-to-name table was not opened).
+- The `id → catalogue[id]` lookup. The id-to-name table in the section above is
+  inferred, not proven; the catalogue and the block id are assumed to be the
+  same number.
+- Which noise field produces the per-cell layer weights, so the six material
+  classes can be identified rather than guessed.
 - The `0x84C` u16 slots at header offset +14 of sub-volumes 3 and 4 — two bytes
   past the id byte, so they are probably not ids.
 - The exact operand roles of the 1-vs-2 surface split.
