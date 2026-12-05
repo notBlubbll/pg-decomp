@@ -136,21 +136,22 @@ big-endian extra size and that many extra bytes:
 |---|---|---|
 | 0 | 1 | local X, 0 to 7 |
 | 1 | 1 | local Z, 0 to 7; slot index is `x + z*8` |
-| 2 | 1 | flag from `chunk + 0xCC` |
+| 2 | 1 | flag from `chunk + 0x33` |
 | 3 | 4 | chunk id, big-endian |
 | 7 | 2 | word, big-endian |
 | 9 | 8 | four ushorts, big-endian |
 | 17 | 4 | tile size, big-endian |
 | 21 | tile size | tile bytes |
 
-The chunk object is `0x1E9C` bytes. Its tile pointer and size are `+0x24` and
-`+0x28`, and the extra blob is `+0x1D7C` (pointer), `+0x1D80` (size) and
-`+0x1D84` (version).
+The sample `x0z0.klw` first chunk at payload+5 carries coords 0,0, flag 1,
+chunk id `0x0000025d`, the u16 `0x003f`, four u16s `{0,0,0,0xffff}` and a tile
+size of `0x2b8e`.
 
 Biome strips are not in the file. After a chunk loads, `0x4D45C0` computes them
 from a structure lookup and writes three 81-byte strips plus four summary
-dwords near the end of the chunk object. Both the strips and the summary dwords
-are now decoded — see [`terrain.md`](terrain.md) under "Biome strips".
+dwords near the end of the chunk object, but only when a generator is present.
+Both the strips and the summary dwords are now decoded — see
+[`terrain.md`](terrain.md) under "Biome strips".
 
 ## world.klw
 
@@ -163,14 +164,49 @@ null. The cookie is the region id that region files are checked against.
 ## global.klw
 
 A normal KL header with a raw blob from the world object. The sample file is
-218 bytes with a payload of 178, and the payload contains the string
-`stranger` near the end. The blob's internal layout was not mapped.
+218 bytes with a payload of 178. Reader `0x4F0820`, writer `0x4F09B0`; the
+payload itself is produced by the directional serializer `0x4EFB90`, which
+stores its cursor at `struct+0`, the base pointer at `struct+8` and a direction
+flag at `struct+0xC` (2 = read, 1 = write).
+
+The payload, in order:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | `world + 0x148`, the seed or world id |
+| 4 | 4 | count A, then that many 10-byte records of `u32, u32, u16` from the vector at `world + 0x4B0` |
+| next | 4 | count B, then that many 47-byte records of `u32, u32, u16, u8, u32, char[32]` from the vector at `world + 0x4C0` |
+| next | 4 | count, then that many 20-byte records of `u32, u32, u8, u32, u32, u8, u16` from the list at `world + 0x3C0` |
+| next | 4 | total over 16 buckets at `world + 0x3CC`, then per object a `u8` type (0 = `BlueprintMetadata`, 0x54 bytes; 1 = `PatternMetadata`, 0x5C bytes) serialized through vtable `+0x8` |
+| next | 4 | count, then that many visible entities: `u16` type, `u16` arg, then an entity built by the factory `0x47B840` and serialized through its vtable `+0x24` |
+
+Verified byte-for-byte against the sample: payload+0 is `ae 98 0a 00`, count B
+is 1 and that record is `{80, 96, 0x0854, 0, 0, ""}`, the list count is 1, the
+bucket total is 0, and the entity list count is 1 with a type-0 entity whose
+83 bytes end with the NUL-terminated name `stranger` at payload+0x92.
 
 ## bp and pa files
 
-Single-chunk files at `worlds/<world>/bp%u.klw` and `pa%u.klw`. The payload is
-an 18-byte metadata block plus the tile bytes, and the loader requires
-`tile_size + 18 == payload_size`.
+Single-chunk files at `worlds/<world>/bp%u.klw` and `pa%u.klw`. These are
+per-world **Blueprint** and **Pattern** templates — one file per index, holding
+that template's chunk tiles plus an 18-byte metadata header. They back the
+`BlueprintMetadata` and `PatternMetadata` objects in the 16 buckets at
+`world+0x3CC`, reached lazily by `0x438930`.
+
+The loader `0x4F1310` requires `tile_size + 18 == payload_size`. The 18-byte
+metadata block is:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | big-endian u32, the chunk constructor's flags or type argument |
+| 4 | 2 | big-endian u16, the chunk constructor's id or subtype |
+| 6 | 8 | **not read by the loader** — spare, probably an 8-byte creator or name field |
+| 14 | 4 | big-endian u32, the tile count |
+| 18 | tile count | tile bytes |
+
+The writer `0x4F14F0` produces a payload of `chunk+0x28` tiles plus `0x12`
+bytes. No bp or pa sample files exist in the sample world, so these offsets come
+from the code only.
 
 ## banlist.txt
 
@@ -213,13 +249,32 @@ Lookup is an exact, case-sensitive name match. The writer emits
 | `serverworld` | `world` | non-empty and at most 16 characters. This is the directory name |
 | `serverpassword` | empty | at most 20 characters, stored with a flag |
 | `serverport` | 42777 | kept only if 1 to 65535, else reset to 42777 |
-| `servermaxplayers` | 100 | kept only if 1 to 100 |
+| `servermaxplayers` | 100 | kept only if 1..100 |
 | `servername` | empty | non-empty and at most 32 characters |
 | `visiblelan` | on | set only when the value is exactly `yes`; any other value clears it |
 | `language` | `eng` | non-empty, at most 62 characters |
 
-Whether a `servermaxplayers` above the size of the 64-slot player table is
-clamped was not checked.
+### `servermaxplayers` is never clamped to the 64-slot table
+
+The value is validated only to 1..100 and then stored as a single byte at
+`server + 0x10584` (`0x4161` in the dword-indexed constructor at line 116092).
+No clamp to 64 exists anywhere. The consequences are worth knowing:
+
+- Configured 65..100: the soft "server full" check can never fire, because the
+  live count can never exceed 64. The hard cap is the 64-slot array alone.
+- Configured exactly 64: the guard at line 117628 is
+  `*(char*)(this+0x10584) != '@'`, and `'@'` is `0x40`, so the count check is
+  skipped entirely. Again the cap comes only from slot exhaustion.
+- Configured 1..63: the check fires normally when the live count reaches the
+  value.
+
+The slot scan itself is a hard 64: the connect handler loops `uVar8 < 0x40` over
+the slot flags at `this+0x5444` and the name-taken flags at `this+0x5484`, and
+the parallel per-slot arrays are all 64 entries. So a replacement server that
+copies this behaviour must build 64 slots regardless of the configured number.
+
+The client side is narrower and separate: it validates 1..64 with a default of
+`0x40`.
 
 ## Login host
 

@@ -136,11 +136,18 @@ other indices leave the name empty.
 
 **Local names** (`0x4E7140`). Loads the string `local` and up to 256
 `name1`..`name256` keys and fills 8 slots from them. If only one name exists,
-all 8 slots get it. If 2 to 8 exist, it picks a start index with
-`0x4053B0(count-1, seed, 0)` and walks forward modulo count. If more than 8
-exist, it picks 8 distinct indices with avoidance against previously chosen
-ones. When the 2-to-8 branch fills, the bytes show slots 1 to 7 taking `name2`;
-whether that is intentional is unverified.
+all 8 slots get it. If more than 8 exist, it picks 8 distinct indices with
+avoidance against previously chosen ones.
+
+**The 2-to-8 branch is broken in the shipped binary.** The loop tail at
+`0x4E72CD` is `mov ecx, [ebp-0x34]`, which reloads the loop-invariant *step*
+(computed as `1 % count`, so always 1) instead of the running index, and the
+loop head's `inc ecx` then always yields `step + 1 = 2`. The first slot gets
+`name{start+1}` and every later slot gets `name2`, filled only when that key
+happens to exist. The "walk forward modulo count" is entirely absent — there is
+no modulo and no accumulator. So slots 1 through 7 all take `name2`, which is
+the behaviour previously flagged as suspicious. It is a genuine bug, not a
+misreading, and the 9+ branch is correct by comparison.
 
 **Possessive rule** for a placed object named after a player. If the host name
 contains an `s` or `S` in the first 16 characters the format is
