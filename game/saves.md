@@ -104,9 +104,42 @@ waypoints. Sanity anchors around the block: the bytes just before it are the
 flag `+0x42`, the health `+0x58` and the stat `+0x31C`, and the bytes just after
 it are the dwords at `+0x358`, `+0x35C` and `+0x360`.
 
-The `0xAA` packet walks this array and emits one packet per occupied, unsynced
-entry, carrying the entry index, the dword at `+0x24`, the dword at `+0x2C` and
-a word derived from the name. The `+0x28` dword is stored but not sent.
+### Packet `0xAA`, the waypoint sync
+
+The builder is inside the network tick `0x4A0310`. It walks the array and emits
+**one dirty entry per tick per player**, reliably, to that player's own
+connection. The frame is a 16-byte header followed by the name:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | `0xAA` |
+| 1 | 1 | `0x00` |
+| 2 to 3 | 2 | connection sequence, `u16` |
+| 4 to 7 | 4 | record `+0x24`, raw float — **X** |
+| 8 to 11 | 4 | record `+0x2C`, raw float — **Z** |
+| 12 to 13 | 2 | record `+0x28`, quantized `i16` — **Y** |
+| 14 | 1 | record index |
+| 15 | 1 | name length |
+| 16 | n | the name |
+
+**The `+0x28` dword IS sent.** An earlier version of this page said it was stored
+but not transmitted. It is transmitted — just compressed, as `(i16)round(float)`,
+where X and Z travel as raw float bits. Y is the one axis that gets quantized.
+
+`0x51A030` is **not a hash**. It is a CRT x87 float-to-int64 round-to-int helper,
+sitting between `__allshl` and `__aullrem`. The word at bytes 12 to 13 is the low
+`u16` of that rounded conversion — the quantized Y coordinate.
+
+On the client, `case 0xAA` in the dispatcher reassembles the three components,
+bounds-checks the index below 64, and upserts a named-location node through
+`0x478DF0` into a UI list backing widgets named `nav%ucheck%u` — a **checklist
+waypoint panel**. An empty name deletes by index through `0x479650`.
+
+So a waypoint is a checklist entry in the player's nav panel, not a map marker and
+not a teleport target.
+
+One caveat on the Y axis: the decompiler dropped the `fld` for it, so the
+float-source attribution is inferred rather than read directly.
 
 There is **no health field** in the player save. The ushort at `0xCE1` with
 default `0x1000` is the only value that looks like a pool.
