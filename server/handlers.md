@@ -111,16 +111,21 @@ If validation fails, the server sends `0x95`.
 ### `0x86`: interact
 
 A 20-byte packet. The handler calls `0x4C3A70`, which applies the same distance
-check as `0x85` with a 100.0 squared-distance limit, but with an extra gate keyed
-on a **bit 0x2000 (bit 13) of the 16-bit field at object offset +8**.
+check as `0x85` with a 100.0 squared-distance limit, but with an override keyed on
+**bit 13 of packet byte 13**, with the override value taken from **packet byte 14**.
 
-That bit does not skip the distance check. It overrides the entity-type gate:
-when set, the handler forces the type code to `-2` and carries a byte from
-offset +10 of the same object into the call, bypassing the normal
-`{5, 2, -2, -3, -4, -5}` type test. When clear, the type test runs first and the
-distance test applies. The setter of that bit was not found in either binary, so
-it may be script-driven. An earlier version of this page said the flag skipped
-the check; that was wrong.
+**That is not server state — it is client-supplied.** An earlier version of this
+page described it as a flag bit at offset +8 of the connection object, and another
+pass could find no writer for it because there isn't one: the object being tested
+is the dispatcher's own stack copy of the packet payload. Disassembly confirms the
+tested object is `param_1`, the payload copy.
+
+So the effect is that a client can force the entity-type code to `-2` and bypass
+the `{5, 2, -2, -3, -4, -5}` gate entirely, by setting bit 5 of byte 13 and
+supplying byte 14. **Any client can do this.** Treat it as an unvalidated input,
+not as a privilege.
+
+When the bit is clear, the type test runs first and the distance test applies.
 
 ### `0x87`: chat and console commands
 
@@ -180,6 +185,14 @@ The server does not treat `0x8F` as a position update, so the earlier layout
 `[8F][seq][x][y][z][yaw]` is wrong. Note also that `0x528300` is the exact
 builder; the earlier guess of `~0x5282B0` was off by `0x50`, and `0x5282B0` is a
 hash-map lookup, not a packet builder.
+
+**The handler's vtable slot was misidentified.** Raw vtable slot `+0x90` resolves
+to **`0x4C2E30`**, which is the real `0x8F` implementation: it inverts the
+client's exact coordinate bit-packing, applies a distance check of 100 or less,
+and calls `0x4ECC90` as the place action. `0x4C45B0` — which an earlier version of
+this page named as the `0x8F` target — actually sits at slot **`+0xA4`** and is the
+entity interact-or-use handler. The two are different functions with different
+purposes.
 
 ### `0x91`: move inventory item
 
@@ -464,16 +477,37 @@ through owner vtable slot `+0x17C`. Five call sites:
 
 ## Still open
 
-- The setter of the `0x86` flag bit `0x2000` at object offset +8, and the byte
-  at +10 of the same object.
 - Owner vtable slot `+0xD0` (the `0xB0` action handler) and whether it
   broadcasts to other players.
-- The identity of the object holding the `0x86` flag test.
-- The owner-vtable slot mapping for `0x4C45B0` from the `0x8F` handler.
 
-The client's unused bytes in `0x8F` and the orientation bits in `0xB0` are both
-settled — see those sections above. What triggers `0x4A4810` is settled too: the
-dispatcher's `0x0B` case does call it, contrary to an earlier note.
+Settled since the last revision: the client's unused bytes in `0x8F` and the
+orientation bits in `0xB0`. What triggers `0x4A4810` — the dispatcher's `0x0B` case
+does call it, contrary to an earlier note. The argument word of `0xA1` and the mode
+table of `0xA4`. And the `0x86` type-override bit, which turns out to be a
+client-supplied packet byte rather than server state — see that section above.
+
+## Owner vtable slot `+0x140` versus player vtable slot `+0x140`
+
+These are two different slots on two different vtables, and conflating them caused
+an error worth recording.
+
+| Vtable | Slot `+0x140` | Function |
+|---|---|---|
+| owner, base `0x52993C` | `0x4A3B10` | the packet `0x9E` entity-info sender — name plus per-slot context dwords |
+| Player, base `0x529DCC` | `0x4AD040` | the player death cleanup |
+
+The caller `0x4A3A90` is itself owner vtable slot **`+0x144`**, "send entity X
+info to all connections listing it", and it does not reach the death cleanup. The
+death cleanup is fired from the damage path `0x48B110` when the HP word at `+0x58`
+hits zero: it stops two sound channels and clears `+0x70` and `+0x42`.
+
+## `0x4014C0` is not a packet emitter
+
+An earlier note claimed `0x4014C0` emits packet `0xB7` through owner vtable
+`+0x164`. That is dead. `0x4014C0` is a **deferred entity-retirement sweep**: it
+checks pending node index bounds, and when `entity + 0x21` is set it clears
+`+0x20`, zeroes the node pointer, and notifies through the container vtable
+`+0xD0` with the index and the `+0x22` flag. It emits no packet.
 
 The argument word of `0xA1` and the mode table of `0xA4` are both settled:
 the `0xA1` word is unused by the handler, and modes 0 to 7 of `0xA4` match the
