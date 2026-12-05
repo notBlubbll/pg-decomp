@@ -225,8 +225,50 @@ functions are an MD5 producer and checker, not a cipher pair. See
 **Chunks are never individually unloaded.** There is no LRU, no memory cap and
 no idle unload. A chunk record dies only in the network tick's bulk sweep — when
 a slot flag is clear and a mode gate passes, up to 64 records go through
-`0x4EC1F0` — or during a shutdown pass. The cull and idle timer only clear viewer
-counts or queue a save, and the 60-second field has **no consumer**.
+`0x4EC1F0` — or during a shutdown pass.
+
+**Correction:** an earlier version of this page said the 60-second field has *no
+consumer*. It does. The tick counts it down at `server:178909`–`178922` and pushes
+the group onto the save queue when it expires.
+
+### The region gate byte `+0xC8`
+
+The byte that unload, the distance cull and the lookup all require to be zero is
+**"staged but not yet committed"**, and exactly one function clears it:
+`0x42DFF0`.
+
+```
+35301:   *(undefined1 *)(param_1 + 0x32) = 0;
+```
+
+`param_1` is a `uint *`, so `+0x32` is byte `0xC8`. A complete writer census found
+only three writes: the runtime constructor sets it to 1, the saved-data
+constructor `0x4131B0` takes it from caller argument 9, and `0x42DFF0` clears it.
+Nothing else touches it — not the cull, the sweep, the viewer-register primitive,
+or the region loader.
+
+Clearing the gate is a **transaction**, not a load-complete side effect.
+`0x42DFF0` drains one item off a pending vector at `+0x40`/`+0x44`/`+0x48`, clears
+the gate, notifies the owner through `vtable + 0x80`, propagates neighbour edges
+through `0x4EE850`, and then runs the heavy generator `0x41F980` (5698 bytes).
+
+**Region reuse is gated by the tick pipeline, not by load completion.** Both call
+sites of `0x42DFF0` are inside the world tick's map-materialisation state machine
+`0x4F2860`: one drains the request list at `world + 0x2E8`, the other commits the
+current rectangle record from the stage at `world + 0x2EB`/`+0x2EC`/`+0x2EF`.
+Neighbours become resolvable only *after* the commit, because those walks use
+non-forced lookups.
+
+The practical consequences: you may not cull, grace, detach viewers from, or
+unload an uncommitted record. Adopting via `0x4EC080` destructs and replaces a
+record whose gate is set, so an uncommitted record carries no salvageable data.
+And freshly created records stay gated but remain fully usable by their creators,
+because every player-driven path passes the force flag.
+
+A replacement server should model `+0xC8` as a single-transition staged-to-
+committed flag driven from the tick's request-list drain.
+
+### Generation chain
 
 **Generation is not called directly by the generator.** `0x4CB930` has a single
 caller, the save-pump branch at `world + 0xBB1`. The real chain for a new chunk
