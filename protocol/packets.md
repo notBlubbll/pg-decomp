@@ -9,7 +9,7 @@ the client, S to C by the server.
 
 | ID | Dir | Size | Name | Layout |
 |---|---|---|---|---|
-| `0x00` | C to S | 42 | Connect | `[00][00][verLo][verHi][name:16][seed:4][world:18]` |
+| `0x00` | C to S | 42 | Connect | see [`overview.md`](overview.md) section 3 |
 | `0x00` | S to C | 8 | Refuse | `[00][00][reason][5 zero bytes]` |
 | `0x01` | S to C | 8 | Accept | `[01][00][01][slot][random:u32]` on connect; later accepts use `[01][01][slot][00][id:u32]` and `[01][02][slot][00][id:u32]` |
 | `0x02` | both | 1 | Ping | `[02]` |

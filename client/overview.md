@@ -63,7 +63,10 @@ See [`login.md`](login.md) for details.
 | `0x524B70` | inbound packet dispatcher |
 | `0x526A40` | ack handler |
 
-The builder of the 42-byte connect packet (`0x00`) has not been found.
+The builder of the 42-byte connect packet (`0x00`) **has been found**: it is
+assembled inline in the connection tick `0x526DC0` and sent raw through
+`0x526D70`. See [`network.md`](network.md) and
+[`../protocol/overview.md`](../protocol/overview.md) for the byte layout.
 
 ## Packet dispatcher
 
