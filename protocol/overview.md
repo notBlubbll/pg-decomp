@@ -51,6 +51,44 @@ to packet data anywhere are build-time field packing and that zlib step.
 So a replacement server can speak the protocol in the clear, and a packet capture from
 the real game is directly readable.
 
+## Are the analysed binaries patched?
+
+**Yes. Both `pgCore.dll` and `PangenesisServer.exe` in `GAME\` are patched.** The
+original host was `pangenesisgame.com` and the original routes were `/login/*.php`.
+
+An unpatched copy of the client exists in the tree as **`temp_verify.exe`** — the same
+2,762,240 bytes as `GAME\pgCore.dll`, containing `pangenesisgame.com`, `/login/` and
+`.php`. Diffing the two recovers the entire patch set.
+
+### The string patch
+
+| Original | Patched |
+|---|---|
+| `pangenesisgame.com` | `pg-auth.znw-gam.es` |
+| `/login/keepalive.php` | `/auth/keepalive.pan` |
+| `/login/servers.php` | `/auth/servers.pan` |
+| `/login/login.php` | `/auth/login.pan` |
+| `/login/regserver.php` | `/auth/regserver.pan` |
+| `/login/checkserver.php` | `/auth/checkserver.pan` |
+| `/login/joinserver.php` | `/auth/joinserver.pan` |
+
+The host swap is same-length — 18 characters each — so it is a clean in-place
+overwrite. The route changes are **not** same-length: `/login/` is 7 characters and
+`/auth/` is 6, and `.php` to `.pan` is 4 to 4. So the routes were rewritten, not
+swapped byte for byte.
+
+**The practical consequence:** anything in this repo that describes the login routes
+describes the *patched* build. A replacement login service that must also serve
+unpatched clients has to answer **both** route sets — `/login/*.php` on
+`pangenesisgame.com`, and `/auth/*.pan` on `pg-auth.znw-gam.es`.
+
+The **game protocol is unaffected**. The patch touches only the HTTP login layer; the
+UDP transport, packet IDs and serialization are untouched, which is why the protocol
+documentation in this repo does not need revisiting.
+
+There are also **code patches** in the `.text` section, recovered by the same diff.
+Those are listed in [`../hooks/patch-points.md`](../hooks/patch-points.md).
+
 ## Connection sequence
 
 ```
