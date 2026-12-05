@@ -63,10 +63,29 @@ attributes plus one byte attribute with a stride of `0x14` — position and UV f
 plus a packed light byte. Nothing computes a Y float there either; the only float
 math near a coordinate on this path is the light-direction centring.
 
+**`0x52D080` is a thin GL binding wrapper, not a vertex builder.** It is three
+`glVertexAttribPointer` calls (resolved from `wglGetProcAddress
+("glVertexAttribPointerARB")`) pointing at one interleaved 20-byte vertex, and
+the `0x428`/`0x42c`/`0x444` operands are VBO names rather than data. The matching
+upload is `GL_ARRAY_BUFFER`/`GL_STATIC_DRAW`, but the enclosing function
+`0x49D5B0` is a **HUD renderer**, not terrain: it reads a
+`param_2 * 7 + 0x1E0` record and does menu layout.
+
+A server never sends an id-to-Y scale. The 12-bit id is a block type selector;
+the only Y information that crosses the wire is the packed-Y bounds written as
+`0x84C`/`0x84D` u16 header slots, which land in the chunk's own header rather
+than a vertex.
+
 **The exact id-to-world-Y scale is unverified.** The wire format carries no
 per-vertex coordinates, so Y has to be reconstructed at draw time from the id and
 the chunk or region origin. The only world-space scale seen is the 64-block chunk
 grid, `region + 0x40..+0x4C` against `chunkX * 0x40`.
+
+Note also that the sibling VBO uploads use strides `0x14`, `0x2c` and `0x30` —
+three different interleaved vertex formats for three different renderers — so the
+"16-by-64 face texture space" above may belong to a HUD run table rather than the
+terrain mesher, and should be treated as unconfirmed until the correct mesher
+entry point is identified.
 
 ## The function cluster
 
