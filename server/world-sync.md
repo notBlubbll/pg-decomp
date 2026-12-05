@@ -190,7 +190,76 @@ the dump (`0x4AF590` and line 110717) are outside the Player update chain.
 
 Both links are marked unverified until those two writes are found.
 
-## Rules for a replacement server
+## Server timing
+
+**There is no caller of the network tick `0x4A0310` in either decompilation** —
+no textual reference, no call-graph edge, no indirect `+0x3C` form and no
+undecompiled code ranges. It is invoked indirectly through the owner vtable.
+`WinMain` `0x4B9DC0` calls `timeBeginPeriod(1)` and runs a sleep-less
+`PeekMessage` loop, and the only `Sleep()` in the image — `Sleep(5)` in
+`0x44E570` — never reaches the tick.
+
+So the tick is not driven by a frame loop at a fixed rate. The real pacing is a
+set of internal timers:
+
+| Timer | Interval |
+|---|---|
+| clock | `owner + 8`, delta clamped to 1000 ms |
+| keepalive | 4000 ms |
+| full sync | 60000 ms |
+| distance cull | **one slot per 2000 ms**, so about 128 s for all 64 |
+| player save | 120000 ms |
+| register with the login host | 600000 ms |
+| check-server retry | 500 ms |
+
+The cull being one slot per 2000 ms is the one that surprises: a full pass over
+every player takes roughly two minutes, not one tick.
+
+## Saving and autosave
+
+**The `save` command touches no player and no slot.** It is console-only, the
+first branch of `0x4BFCE0`, and calls `0x4EF480` plus a log line reading
+`"Saving world."`. It copies idle-region tasks from `world + 0x3A8` into the
+queue at `+0x968`/`+0x96C`, sets the save-requested latch at `+0x93C`, and zeroes
+the autosave countdown at `+0x940`. There is no serializer call in it at all —
+`0x4EF7D0`, the player-save enqueue, is absent from its call list.
+
+Autosave has **two** periodic writers, both driven from the tick:
+
+- The **global** `global.klw` path, from a countdown at `world + 0x940`,
+  re-armed at **60000 ms** — or **2000 ms** when the owner byte at `+0x510` is
+  set — after which a latch is cleared, `+0x95E` is set to 1, and the pump calls
+  `0x4F09B0`.
+- A **per-player** loop inside the tick at **120000 ms**, which serializes every
+  connected slot plus host slot 0 and enqueues jobs on `world + 0xF00`/`0xF04`.
+
+The pump has eight branches and a drain predicate at `0x4C0CE0`.
+
+## Shutdown
+
+`0x49DDD0` guards on `+0x1440`, logs `Stopping server...`, then for each occupied
+slot: probes the player save size through `vtable +0x14`, allocates, enqueues the
+player save via `0x4EF7D0`, sends a 19-byte unreliable farewell datagram from
+socket `+0x543C`, and runs player-left through `+0x17C`. It then calls
+`0x4EF480` for the region queue and sets the stop latch, state and message at
+`+0x1441`.
+
+**Nothing reaches disk synchronously** — exit is gated on the queues draining.
+The farewell datagram is the same generic 0x13-byte disconnect notice the timeout
+path sends; its exact fields were not verified without disassembly.
+
+## The auth timeout is 120 seconds, not 20
+
+An earlier version of this page said a slot in a non-zero auth state for 20
+seconds is given up on. **That is wrong.**
+
+The counter is a set of per-slot deadline dwords at `owner + 0x54C4 + slot*4`,
+compared against the state bytes at `+0x5444 + slot`, and checked in the tick as
+`clock <= deadline + 120000U`. The interval is **120000 ms**. State 4 produces
+"too long to load", any other non-zero state produces "too long to authenticate".
+
+`0x49F3A0` is not time-based at all — it is a 64-deep reliable-queue overflow
+drop.
 
 Run the physics tick on every connected player before choosing the channel;
 the channel flags are produced by the tick, not by the client's packets.
