@@ -41,35 +41,45 @@ sample file matches `md5(payload)`.
 Path is `worlds/<world>/<name>.klp`. The payload is produced by the player
 object's virtual slot `+0x14`, which is `0x4A8F30`.
 
-| Payload offset | Size | Source |
-|---|---|---|
-| 0 | 12 | three floats, position X Y Z |
-| `0x00C` | 392 | 56 item records of 7 bytes |
-| `0x194` | 1 | flag byte |
-| `0x195` | 2 | ushort |
-| `0x197` | 2 | ushort |
-| `0x199` | 2880 | 64 records of 45 bytes |
-| `0xCD9` | 4 | dword |
-| `0xCDD` | 4 | dword |
-| `0xCE1` | 2 | ushort, constructor default `0x1000` |
-| `0xCE3` | 4 | dword |
-| `0xCE7` | 4 | dword |
-| `0xCEB` | 2 | ushort |
-| `0xCED` | 1 | byte, constructor 1 |
-| `0xCEE` | 1 | facing byte |
+**The payload is exactly 3311 bytes, `0xCEF`.** There is no padding, no
+alignment and no hidden fields — the writer advances its cursor by exactly that
+much. The sample `Blubbll.klp` is 3351 bytes: a 40-byte header plus this payload.
 
-The facing byte is `round((angle / pi) * 128 + 256.5)`, so it covers a full
-turn in 0 to 255 with 180 degrees at 128.
+Calling convention is `0x4A8F30(this, stream, mode, subop)`, where `stream+0x0C`
+is the direction (1 = write, 2 = read), `stream+0x08` is the data pointer and
+`stream+0x00` is the cursor.
 
-The 64-record block is stored per record as 45 of 48 bytes; the skipped byte is
-The 64-record block is stored per record as 45 of 48 bytes; the skipped byte is
-reconstructed on load.
+| Payload offset | Size | Source on the player | Meaning |
+|---|---|---|---|
+| `0x000` | 12 | `vtable +0x5C` position getter | position X, Y, Z as three floats |
+| `0x00C` | 392 | `+0x97`, loop of 56 | **56 item slots**, 7 raw bytes each |
+| `0x194` | 1 | `+0x42` | flag byte, an in-game or active marker |
+| `0x195` | 2 | `+0x58` | ushort |
+| `0x197` | 2 | `+0x31C` | ushort |
+| `0x199` | 2880 | `+0x2FC`, loop of 64 at 45 bytes | **nav waypoint list** |
+| `0xCD9` | 4 | `+0x358` | dword |
+| `0xCDD` | 4 | `+0x35C` | dword |
+| `0xCE1` | 2 | `+0x360` | ushort, constructor default `0x1000` |
+| `0xCE3` | 4 | `+0x364` | dword |
+| `0xCE7` | 4 | `+0x328` | dword |
+| `0xCEB` | 2 | `+0x368` | ushort |
+| `0xCED` | 1 | `+0x36A` | byte, constructor sets 1 |
+| `0xCEE` | 1 | the dword at `+0x18` | facing, quantized |
+
+The facing byte is `round((angle / pi) * 128 + 256.5)`, so it covers a full turn
+in 0 to 255 with 180 degrees at 128. On load it becomes `byte * pi * 0.0078125`
+and is applied through `vtable +0xC8`.
+
+The other modes of the same function are not used for files: mode 1 writes a
+short partial record, and mode 2 writes a quantized sync form. Only mode 0
+produces the file.
 
 **The 64 records are the player's nav waypoint list**, not quest flags and not
 an entity list. The array is 64 records of 48 bytes at `player + 0x2FC`,
 allocated and maintained by `0x4AD330` from the `nav add <name>` and
-`nav remove <n>` console commands. An earlier guess that this block held quest
-flags is now disfavoured for a second time: payload offset `0x199` has only two
+`nav remove <n>` console commands. Each is stored as 45 of its 48 bytes; the
+skipped bytes are the derived clean flag and two pad bytes. An earlier guess that
+this block held quest flags is disfavoured: payload offset `0x199` has only two
 readers in the whole server dump, both inside the `0xA4` item-combination
 handler where it is item-record data.
 
@@ -104,6 +114,29 @@ default `0x1000` is the only value that looks like a pool.
 In the sample `Blubbll.klp` the position is X 63.592, Y 2144.0, Z 66.513, the
 facing byte is 245 (about 6.01 radians), and 47 of the 56 item slots are
 non-zero.
+
+### Load-time side effects
+
+Reading the file is not a plain restore. Eight things happen beyond copying
+bytes:
+
+1. **Position** — the three floats are applied through `vtable +0xC4`, not stored
+   raw at a fixed offset. The setter decides where they land.
+2. **Item slots** — after each 7-byte record is read, `0x4ACAE0` is called when
+   the item type byte is non-zero, recomputing derived item state.
+3. **The `+0x42` flag and `+0x58`** go through `vtable +0x144` rather than a
+   store, then `0x4AD180` runs a post-load recompute.
+4. **Nav array allocation** — if `+0x2FC` is null the loader allocates the
+   64×0x30 block and seeds each record with `byte0 = 0, byte1 = 1`.
+5. **Nav array teardown** — if *no* record in the file was occupied, the array is
+   freed and `+0x2FC` set to null. **A player with no waypoints ends up with a
+   null pointer, not an empty array**, so a loader must handle that.
+6. **`+0x328`** is the one field with explicit change detection: if it differs
+   from the current value, bit 4 is set at `+0x32E` and the new value stored.
+7. **Facing** is converted to radians and applied through `vtable +0xC8`.
+8. **Version migration** — if the header version word is below `0x17`, several
+   item type ids have byte 2 masked and `0x8C` is rewritten to `00 01`. Current
+   files are version `0x0018`, so it does not run.
 
 The dedicated server stores this blob but does not interpret it on load; the
 hook that would apply it is a pure virtual call.

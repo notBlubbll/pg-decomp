@@ -1,0 +1,91 @@
+# Client rendering: how a chunk becomes geometry
+
+This page answers the question the chunk-record analysis left open: the grid is
+2D, 64×64, one 12-bit id per cell, with no 3D layer model anywhere — **so where
+does the vertical axis come from?**
+
+## The answer: there is no column-height step at all
+
+Not a fixed column height, not a per-id height table, and nothing derived from the
+biome strips. The strips appear on the render path only as raw bytes copied by the
+chunk copy constructor, and are consumed by the biome blender `0x4D5010`, never by
+the mesher.
+
+**The vertical coordinate of a cell is the tile entry's own 12-bit id** — the same
+`(byte[0] << 4) | (byte[1] >> 4)` value that fills the 64×64 grid.
+
+A "column" is simply the set of entries with consecutive ids at the same (x, z).
+Column height N means "how many consecutive ids exist", and it is produced by
+sorting and run-merging, never by a formula.
+
+## The evidence, in call order
+
+**The chunk records an id range, not a height.** The constructor tail initialises
+`chunk + 0x1D2C` as a max and `chunk + 0x1D2E` as a min, then tracks the 12-bit id
+of each entry against them. It does this only for entries whose flags byte has bit
+`0x80` set — the "real geometry" entries.
+
+```
+uVar7 = (ushort)(pbVar1[1] >> 4) + (ushort)*pbVar1 * 0x10;      // the 12-bit id
+if (*(ushort *)(param_1 + 0x74b) < uVar7) { *(ushort *)(param_1 + 0x74b) = uVar7; }
+```
+
+**`0x427360` sorts the entries by that 12-bit value** into a sorted index table at
+`chunk + 0x18`, merging equal or short runs. That sort key is the only ordering
+quantity in the chunk.
+
+**Run merging happens on consecutive values.** The greedy run insert `0x40AF60`
+extends a run only when the next value is +1:
+
+```
+if ((sVar11 == (ushort)(*pbVar7 - 0x10)) &&
+   ((byte)(param_1._2_1_ + '\x01') == (byte)(pbVar7[1] + 1))) { ... merge ... }
+```
+
+**The neighbour layer lookup is id ± 1.** `0x420850` builds a search key from the
+entry's own value and steps it by one before scanning the sorted table, then
+`0x4306A0` binary-searches it.
+
+**Regions cull by a 12-bit layer window.** `0x40A1E0` is literally "the region's
+layer bound", reading `u16`s at `region + 0x2`/`+0x4` and `+0x38`/`+0x3A`, all
+clamped below `0x1000`. That is a 12-bit vertical space, consistent with the
+server's top-Y bounds of `0x84C`/`0x84D` — 2125 fits comfortably inside 4096.
+
+## The mesher emits runs, not vertices
+
+No code on the mesh path sets a vertex Y from geometry. The mesher's output is
+per-face **run tables**: four faces of 5-byte records `{face, u, v, w, extra}`,
+with `u` based at `0x10` and `w` at `0x40` — a 16-by-64 face texture space, whose
+default full-face run is `0x200010`.
+
+The actual vertex stream is assembled at draw time. `0x52D080` binds two float
+attributes plus one byte attribute with a stride of `0x14` — position and UV floats
+plus a packed light byte. Nothing computes a Y float there either; the only float
+math near a coordinate on this path is the light-direction centring.
+
+**The exact id-to-world-Y scale is unverified.** The wire format carries no
+per-vertex coordinates, so Y has to be reconstructed at draw time from the id and
+the chunk or region origin. The only world-space scale seen is the 64-block chunk
+grid, `region + 0x40..+0x4C` against `chunkX * 0x40`.
+
+## The function cluster
+
+| Function | Address | Role |
+|---|---|---|
+| chunk constructor and tile walker | `0x41A570` | builds the offset table at `+0x14` and the blob at `+0x24`, then sorts by layer |
+| face-set init | `0x409CF0` | four faces of run records, default run `0x200010` |
+| region pass | `0x41B830` | walks a region's chunk list, classifying and lighting each entry |
+| per-chunk mesher | `0x41C540` | tile entry to visibility class to face runs plus light |
+| per-entry face adjacency test | `0x41FD60` | walks eight directions and per-face counts, rejecting covered quads |
+| greedy run insert and read | `0x40AF60`, `0x40AE10` | 5-byte run records |
+| occlusion predicate | `0x40F44A0` | registry flag bits plus a neighbour-row test |
+| vertex and light pack | `0x523560` | angle byte plus a 4-bit light into a vertex attribute |
+| light accumulators | `0x40CE50`, `0x40CF60`, `0x422BB0` | area, sector integral, per-class sum |
+
+## What this means for a replacement server
+
+The server does not send geometry and does not need to. It sends tile blobs whose
+12-bit ids encode both the block and its vertical position, and the client
+reconstructs columns by sorting and merging. A server that invents a height field,
+or that sends per-vertex coordinates, would be sending something the real
+protocol does not contain.
