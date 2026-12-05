@@ -37,18 +37,49 @@ only shows which player fields are copied.
 | `0x05` | 16 | `[05][seq][posX:f32][posZ:f32][yaw:u16]` |
 | `0x06` | 24 | `[06][seq][posX:f32][posZ:f32][camX:f32][camZ:f32][yaw:u16]` |
 | `0x07` | 24 | same shape as `0x06`, built with a different 4-byte value |
-| `0x08` | 32 | `[08][seq][posX:f32][posY:f32][posZ:f32][camX:f32][camY:f32][camZ:f32][flags][light]` |
+| `0x08` | 32 | `[08][seq][posX:f32][posY:f32][posZ:f32][motionX:f32][motionY:f32][motionZ:f32][flags][light]` |
 
-For `0x08`, the three position values come from the player object at
-`+0x28`, `+0x2C` and `+0x30`, and the last byte is
-`round(player[0x11] * 255)`.
+**Channel `0x08` carries six floats, not three.** It calls *both* getters and
+packs the true position triple from `vtable + 0x5C` (`+0x1C`/`+0x20`/`+0x24`)
+followed by the secondary motion triple from `0x498470` (`+0x28`/`+0x2C`/`+0x30`),
+then the state flag bytes. An earlier version of this page said the three floats
+come from `+0x28`/`+0x2C`/`+0x30` and are position — that was wrong, and it was
+wrong because Ghidra's text rendering of the branch lost the second buffer's
+copies. The disassembly is authoritative:
 
-**This is the correct triple.** `game/entities.md` used to claim
-`+0x28`..`+0x30` were zeroed. They are not: the spawn-area director writes a
-random walk step into them, and the monster spawn path copies a vector from
-`0x498470` into them. `+0x1C/+0x20/+0x24` is the other triple, committed by the
-physics tick `0x498920` and read by `vtable +0x5C` getPosition. See
-[`../game/entities.md`](../game/entities.md) under "Creature behaviour".
+```
+004A10DF  call edx                          ; vt+0x5C: A = [+0x1C,+0x20,+0x24]
+004A10EA  call 0x498470                     ; B = [+0x28,+0x2C,+0x30]
+004A10EF  fld [esp+0xbc] -> fstp [esp+0x108]   ; pos.x
+004A111B  fld [esp+0x164] -> fstp [esp+0x114]  ; motion.x
+```
+
+The sibling channels differ in width:
+
+- **`0x06` and `0x07`** (moving, `+0x43` set, `+0x4E` clear, split by `+0x94`)
+  send **four** floats: `pos.x`, `pos.z`, `+0x28` and `+0x30`. The Y components
+  ride the ushort and flags path rather than these floats.
+- **`0x05`** (rest, `+0x4E` set) sends a single getPos float plus a ushort and
+  flags, and makes **no** call to `0x498470` at all.
+
+### The two triples are different quantities
+
+Position is `+0x1C`/`+0x20`/`+0x24`, proven three independent ways: the position
+getter `vtable + 0x5C` reads them, the position setter `vtable + 0xC4` writes them,
+and the net-move setter `0x4986C0` writes them. None of the three touches
+`+0x28`/`+0x2C`/`+0x30`.
+
+`+0x28`/`+0x2C`/`+0x30` is a **secondary motion vector**, velocity-family. The
+physics tick commits integrated position to `+0x1C`/`+0x20`/`+0x24` and
+velocity-derived values to `+0x28`/`+0x2C`/`+0x30`, and the tick never reads the
+second triple back as input.
+
+The spawn applier settles it outright: it sets position through `vtable + 0xC4`
+*first*, then decodes two packet floats into `+0x28`/`+0x2C` and zeroes `+0x30`.
+If those offsets were position, that store order would overwrite the position it
+had just written.
+
+See [`../game/entities.md`](../game/entities.md) for the full field map.
 
 ## Packed yaw word
 

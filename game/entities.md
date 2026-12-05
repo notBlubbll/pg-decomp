@@ -150,8 +150,8 @@ the byte at `+7`.
 | `+0x10` | float, default `0.85` |
 | `+0x14` | float, default `3.9` |
 | `+0x16` | `u16`, default `0xFF` |
-| `+0x1C`, `+0x20`, `+0x24` | **position**, three floats; committed by the physics tick, read by `vtable +0x5C` getPosition |
-| `+0x28`, `+0x2C`, `+0x30` | a second position triple, stepped by the spawn-area random walk and copied verbatim into world-sync channel `0x08` |
+| `+0x1C`, `+0x20`, `+0x24` | **position**, three floats. Proven three ways: the getter `vtable +0x5C` reads them, the setter `vtable +0xC4` writes them, and the net-move setter `0x4986C0` writes them |
+| `+0x28`, `+0x2C`, `+0x30` | **secondary motion vector**, velocity-family. The physics tick commits velocity-derived values here and never reads them back as input |
 | `+0x34`, `+0x38`, `+0x3C` | previous position, three floats; the interpolator blends these with `+0x1C/+0x20/+0x24` |
 | `+0x42` | byte; on a player, movement is rejected unless it is 0 |
 | `+0x43` | byte; movement requires it non-zero |
@@ -325,13 +325,25 @@ wrappers. It:
    of ±0.01 per tick, push-out `×0.75`, residual halving three times, and a
    rest-snap at `|v| < 0.01`.
 
-   **Velocity commits to `+0x28`/`+0x2C`/`+0x30`.** That conflicts with the
-   reading in [`../server/world-sync.md`](../server/world-sync.md) that these three
-   floats are a second position triple, stepped by the spawn-area random walk and
-   copied verbatim into world-sync channel `0x08`. Both readings are recorded. The
-   two cannot both hold for the same object, and the difference decides what
-   channel `0x08` actually carries, so it needs a third pass before either is
-   built on.
+   **Velocity commits to `+0x28`/`+0x2C`/`+0x30`, and that field is a secondary
+   motion vector, not a position.** An earlier conflict flag here is resolved: the
+   physics tick commits integrated position to `+0x1C`/`+0x20`/`+0x24` and
+   velocity-derived values to `+0x28`/`+0x2C`/`+0x30`, and never reads the second
+   triple back as input. The committed values are heterogeneous — one slot
+   carries `v·dt` plus the push-out accumulator, another a raw friction-scaled
+   component — so "velocity" is right in family but loose in detail.
+
+   The spawn-area director `0x469620` steps `+0x28`/`+0x2C`/`+0x30` by a random
+   walk, but that does **not** make the field a position. `0x469620` is the
+   `vtable + 0xB8` tick of a third entity class that shares the identical core
+   layout and runs the shared physics tick on itself first. It merely injects a
+   periodic wander impulse into the same field, which friction then damps.
+
+   The vtable proof: `0x469620` sits at `0x5270FC`, and that vtable has the same
+   slot map as the monster and player families — `+0x5C` = `0x4C7C90` (getPos),
+   `+0xC4` = `0x4985C0` (setPos), `+0xD0` = `0x4986C0` (net-move setter). Slot
+   `+0xB8` is the per-class tick, so `0x469620` is the wildlife class's version of
+   the same slot the monster fills with `0x4967E0`.
 
 The other motion input is a net-commanded move (`0x4986C0`, `vtable +0xD0`),
 which writes `+0x1C/+0x20/+0x24` directly and is only reachable from a
