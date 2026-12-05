@@ -72,7 +72,7 @@ does nothing.
 | 25 | `0x49F076` | `0xB8` | 6 | use an item by id | none |
 | 26 | `0x49F0DB` | `0xB9` | 8 | use an item by id with an action byte | none |
 | 27 | `0x49F143` | `0xBC` | 16 | movement update: commits two grid cells, randomises facing | `0x96` only when the cell pair changed |
-| 28 | `0x49F16E` | `0xBD` | 4 | connect probe: calls `0x49F450` | accept or refuse |
+| 28 | `0x49F16E` | `0xBD` | 4 | owner vtable `+0xE4` with the slot number; **not** the connect path | none |
 | 29 | `0x49F239` | all others | any | does nothing | none |
 
 All 30 handlers are decoded. behaviour was read from the code; none of it has
@@ -448,11 +448,109 @@ unconditionally, through owner vtable slot `+0x17C`, after it has matched the
 packet's source address and port to a connection slot. So a client can leave by
 sending `0x0B`.
 
-### `0xBD`: connect probe
+### `0x00`: connect, via the unknown-peer fallback
 
-The server formats the sender's address, logs it, and passes the packet to the
-connect handler `0x49F450`. That handler checks version, password, duplicate
-name and server full, then sends an 8-byte accept or refuse.
+**This is not a dispatcher case.** There is no `case 0:` in the ID switch, and the
+handler index table only covers `0x03` through `0xBD`. Packet `0x00` is handled by
+a **post-loop fallback** in the dispatcher `0x49E0F0`, at `0x49F188`–`0x49F238`.
+
+The full chain:
+
+```
+client 0x526DC0 builds the 42-byte ID 0x00 -> sendto 0x526D70
+  |  UDP
+server 0x49C710  recvfrom(0x200)
+  -> length switch case 0 -> 0x2A
+  -> ID < 0x80 -> vtable[0] = 0x49E0F0
+server 0x49E0F0  cVar4 = *param_1   (= 0)
+  -> 64-slot sockaddr scan finds NO in-use match
+  -> loop exits -> if (cVar4 == '\0')
+  -> sprintf "Incoming connection from %u.%u.%u.%u:%u"
+  -> logger 0x4A6580
+  -> memcpy the packet into a stack buffer
+  -> call 0x49F450
+```
+
+Every matched-slot case jumps straight to the epilogue, so the fallback is
+reachable **only when no in-use slot matches the source address**.
+
+**The consequence matters for a reimplementation:** a packet with ID `0x00` from an
+address that *already* owns an in-use slot is **silently dropped**. The connect path
+is keyed on "this address is not in the in-use slot table", not on the ID alone.
+
+The connect handler `0x49F450` then searches for a free slot, gates on the version
+`0x17`, the stopping and shutdown flags, duplicate names and capacity, and on
+accept sends the 8-byte reply and sets the slot state at
+`owner + 0x5444 + slot` to **1**.
+
+### `0x02`: the second half of the handshake
+
+A 1-byte packet with no handler-table entry. The dispatcher checks it **before** the
+ID switch: for every slot not in use, whose state is `1`, and whose stored sockaddr
+equals the sender, `0x02` promotes the state from `1` to `2`.
+
+So the pre-connect sequence is two packets:
+
+```
+client --0x00 (42 B, unreliable)--> unknown peer --> 0x49F450
+                                    validates, sends the 8-byte accept
+                                    sets state = 1
+client --0x02 (1 B)---------------> dispatcher pre-switch check:
+                                    state 1 -> 2
+```
+
+Note the direction of the flags: `owner + 0x5484 + slot` is the *in-use* bit that
+makes the dispatcher take the normal branch instead of the connect fallback, and
+`0x49F450` does **not** set it — it only tests it for freeness. Whoever sets it was
+not located; the auth result `0x49DBA0`, the join `0x49E060` and the ban check
+`0x49F8F0` are the candidates.
+
+### `0x01`: server to client only
+
+Outside the handler index table, so the server never reads it as inbound. It is the
+8-byte auth result `{01, subtype, code, slot, float}` sent by `0x49DBA0`.
+
+### `0x03` and `0x04`: sequence and window tracking
+
+Both share handler 0 at `0x49E2BE`. The server calls owner vtable `+0x5C` for the
+slot, derives a delta from the packet's high byte against the slot's stored base at
+`+0x3430`, stores per-sequence bytes into five slot arrays indexed by
+`(pkt[2] >> 8) & 0x3F`, ORs a bit into the 64-bit window at `+0x5E74`/`+0x5E78`, and
+sets `+0x5E7C` to 0, 1 or 2 from the delta.
+
+`0x03` alone additionally calls `0x4E7730` on four packet bytes.
+
+### `0x05` through `0x0A`: server to client only
+
+The server frames all of them but they hit the no-op default handler. They are the
+world-sync channels and the auth-related replies, sent by the server and consumed by
+the client.
+
+**The same numeric ID means different things in each direction.** `0x00`, `0x02` and
+`0x0A` are live in both directions with different payloads, because the send and
+receive ID spaces are separate namespaces that merely share one length table.
+
+### `0xBD`: a reliable probe, not the connect path
+
+**An earlier version of this page said `0xBD` calls the connect handler `0x49F450`.
+That is wrong.** The real handler at `0x49F16E` is five instructions: it calls owner
+vtable `+0xE4` with the slot number, then jumps to the epilogue. `0x49F450` appears
+nowhere near it.
+
+The confusion came from a disassembly splitter that cuts ranges at handler *entry*
+addresses. The span between two consecutive entries contains both the tiny `0xBD`
+stub **and** the orphaned `0x00` connect fallback that begins at `0x49F188`, after an
+unconditional jump — so the generated description attributed the whole span to
+`0xBD`.
+
+`0xBD` also cannot be the first packet, for a structural reason: it is at or above
+`0x80`, so the receive pump routes it to vtable slot 1 (`0x49F3A0`, the reliable and
+dedupe path), never to the dispatcher. The client builds it as a 4-byte reliable
+packet carrying an outgoing sequence number.
+
+So `0x00` and `0xBD` are different stages of the handshake and do not share a
+handler. `0x00` is the unreliable hello from an unknown peer that reaches
+`0x49F450`; `0xBD` is a sequence-numbered probe from a peer the server already knows.
 
 ## Leaving the game
 
