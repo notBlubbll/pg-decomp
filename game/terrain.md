@@ -463,10 +463,22 @@ file.
 
 ### Biome strips
 
-`0x4D45C0` first resolves a **structure** out of a cached 8-slot region table at
-`this+0x470`, keyed by `regionX = param_1 >> 4` and `regionZ = param_2 >> 4`, and
-only then fills three 81-byte strips by walking a 9×9 grid over the 64×64 chunk
-at 8 blocks per sample, from three re-initialised noise channels:
+`0x4D45C0` first resolves a **structure** out of an 8-slot cache vector at
+`this + 0x470` — more precisely a vector at byte `0x70` with a slot stride of
+`0x40C`, holding 64 entries plus a 12-byte header of count, LRU age, keyX and
+keyZ.
+
+**The key is a sign-safe floor division by 16, not a shift.** An earlier version
+of this page said `param_1 >> 4`, which is wrong for negative coordinates: a
+shift truncates toward zero while the code floors. That matters for any world
+extending west or north of the origin.
+
+The cache lookup is an unconditional hit on a key match, which resets the age to
+0; a miss defaults to a "no structure" 1×1 record. Eviction is pure per-slot LRU:
+age increments per visit, the victim is the maximum age, ties go to the lowest
+index, and an age of -1 is frozen. The live maximum is 8 slots × 64 entries = 512
+entry slots, over a second-tier instance list that evicts objects aged 24 or
+more.
 
 | Offset | Strip | Per-byte layout |
 |---|---|---|
@@ -479,6 +491,36 @@ The two 2-bit selectors combine into one of **16 entries of a 4×4 table at
 bilinear blend. The consumer is `0x4D5010`, which reads
 `strip1[i] >> 6` for the row and `strip2[i] >> 6` for the column and then
 `*(undefined4 **)(param_1 + 0x2614 + ((uint)bVar8 + (uint)bVar9 * 4) * 4)`.
+
+**That table is hardcoded, and it was missed by grep.** It is written in the
+world constructor `0x4CA880` at `server:150747`–`150762`, but through the dword
+index `[0x985]` — `0x985 * 4` is `0x2614`. A literal search for the byte offset
+finds nothing, the same failure mode that nearly lost the entity visibility
+arrays. The 16 pointers reference 12 embedded 112-byte records at a `0x20D4`
+stride of `0x70`, with four duplicated interior cells.
+
+Within each 112-byte record: floats 0 to 5 are the **layer weights**, written
+with a ±0.5 bitfield adjustment and used as pass gates at floats 3 and 4; floats
+6 to 27 are palette and colour data only.
+
+**The table is not labelled temperature × humidity, and that reading is
+unproven.** There are zero name strings for it in either dump. The geometry does
+fit a climate diagram — there is a `sandside` against `snowside` tradeoff — but
+the safest description is field A × field B until something names the axes.
+
+### The 9×9 to 4×4 mapping
+
+There is **no global projection**. Each sample resolves independently: row from
+`strip1 >> 6`, column from `strip2 >> 6`, and the low six bits of each as
+sub-bin blend parameters. `stripIdx` is `xi * 9 + zi` over coordinates
+`param * 64 + 8 * {0..8}`, so boundary samples are shared between adjacent
+chunks.
+
+Bilinear edge bleeding uses thresholds `w < 0x10` for the previous bin and
+`w > 0x30` for the next, with bins 0 and 3 hard-clamped. The third strip is a
+distance-modulated palette band — below `0x30` uses set A, at or above `0xD0`
+fades into set B — and a structure vtable hook may override it inside the
+structure's footprint.
 
 The four dwords at `+0x1E7C`..`+0x1E88` are **(type/id, originX, originZ,
 sizeX | sizeZ<<8)** — a structure descriptor, not biome data. The consumer uses
@@ -500,6 +542,20 @@ world-type selector. That attribution now looks wrong: `0x476780` is
 spawns and removes the named structures `campsite`, `stranger`, `raz`,
 `stonestruc`, `town` and `itemring1`. Those are quest-set stage objects, not a
 terrain world type. The world-type question is being re-checked separately.
+
+### Structure generation
+
+`0x4D4B70` generates a region's structures deterministically from a seed of
+`worldSeed ^ (regionX << 16 | regionZ)`. It coin-flips a primary spawn from the
+config bytes at `ctx + 0x68`/`+0x6C` through `0x4D640`, choosing a fixed-corner
+or random 6-bit size. About half the time a type `0xB` special is placed, with
+sizes from `ctx + 0x6E`/`+0x6F` clamped to 16 or less and overlap-validated by
+`0x4D4B00`. Up to 32 type-9 fillers are then attempted.
+
+The factory `0x4D680` dispatches on type, including the classes Ghidra named
+`CrashSite` (type 1) and `RespawnStructure` (type 10). The cap is 64 entries, and
+an existing overlap is **copied, not regenerated** — so a region is stable across
+reloads rather than re-rolled.
 
 ## Still open
 

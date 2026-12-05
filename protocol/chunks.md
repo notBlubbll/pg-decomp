@@ -220,7 +220,45 @@ field at offset 8 is the lowercase hex MD5 of the raw payload — those two
 functions are an MD5 producer and checker, not a cipher pair. See
 [`../game/saves.md`](../game/saves.md).
 
-## Practical notes
+## Chunk lifecycle
+
+**Chunks are never individually unloaded.** There is no LRU, no memory cap and
+no idle unload. A chunk record dies only in the network tick's bulk sweep — when
+a slot flag is clear and a mode gate passes, up to 64 records go through
+`0x4EC1F0` — or during a shutdown pass. The cull and idle timer only clear viewer
+counts or queue a save, and the 60-second field has **no consumer**.
+
+**Generation is not called directly by the generator.** `0x4CB930` has a single
+caller, the save-pump branch at `world + 0xBB1`. The real chain for a new chunk
+is: a lookup with `create = 1`, then `0x4EF5A0` enqueuing into the manager lists
+at `mgr + 0xA84`/`+0xBA0`, then the tick setting `world + 0xA91`, then the region
+loader `0x4F0AE0` doing the work.
+
+### View distance, packet `0xAB`
+
+The handler is vtable `+0x30` = `0x4A4CC0`. It clamps the radius to 6..8, echoes
+the **old** radius back reliably as `0xAC`, and calls `0x4C1DB0`, which touches
+only the boundary cells of the old and new discs.
+
+Leaving a cell sets `region + 0xCD[slot]` to 2, decrements `+0x10D`, and calls
+vtable `+0x10C`. Enting sets `+0xCD[slot]` to 1, increments `+0x10D`, and calls
+vtable `+0x108`. The queue is flushed through vtable `+0x110`, and the new radius
+is stored only afterwards.
+
+**Note the conflict with the region pass**, which reported the viewer byte as
+saturating at 1 and being zeroed on cull. Both readings are recorded; the
+difference is what "leave" writes, 1 or 2, and it is unresolved.
+
+### Block break, packet `0x9C`
+
+The replacement rule is simpler than previously documented. Types `0x30`, `0x31`
+and `0x32` all reduce to exactly `0x2F` — the mask `type & 0xAF` is a no-op for
+these three — and the world-setter branch is dead code, because the signed test
+guarding it cannot fail. The 6-byte copy keeps the original bytes 4 and 5.
+
+The neighbour cascade is a **3×3 chunk scan** filtered by squared distance below
+`0x101`, using the same transform. The "8" in earlier notes is a **break counter
+cap**, not eight directions.
 
 - A fragment never carries more than 488 bytes of data.
 - Several fragments may arrive in one datagram.

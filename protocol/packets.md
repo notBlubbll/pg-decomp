@@ -178,7 +178,7 @@ by `0x412D80(obj, X, Y, mode)`:
 | `+0x20` | 1 | loaded flag, cleared by the unload path |
 | `+0xC8` | 1 | transient or reserved gate, initialised to 1. Unload, the distance cull and the lookup all require it to be zero |
 | `+0xC9`, `+0xCA` | 1 each | a grace countdown pair, reset to 1 and 1 by the sweep |
-| `+0xCD`..`+0x10C` | 64 | per-slot viewer counts, one byte per slot, saturating at 1 |
+| `+0xCD`..`+0x10C` | 64 | per-slot viewer counts, one byte per slot |
 | `+0x10D` | 1 | region-wide viewer counter |
 | `+0x110`..`+0x190F` | 0x1800 | 1536 block or tile entries |
 | `+0x191A`..`+0x1B19` | 0x200 | a 64×64 occupancy or dirty bitmap |
