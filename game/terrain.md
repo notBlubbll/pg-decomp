@@ -557,7 +557,43 @@ The factory `0x4D680` dispatches on type, including the classes Ghidra named
 an existing overlap is **copied, not regenerated** — so a region is stable across
 reloads rather than re-rolled.
 
-## Still open
+## Lighting
+
+Light is propagated by a **level-synchronised four-neighbour BFS flood**. The
+driver is `0x41F980`, with the spread helpers `0x421C90` and `0x422CB0`. Falloff
+is exactly −1 per block.
+
+The registry light nibble at `+0x2D` is **not the flood medium**. It holds two
+separate saturating 4-bit channels — the low one for emitter ids `0xD`, `0xE`
+and `0x29` incremented by 1, the high one for the `0x26` family plus `0x10` — and
+it carries per-type stores. The actual flood levels live in the chunk cell grid
+and the spread-node lists at `chunk + 0x1D3C`.
+
+**Block edits never recompute server light.** This is the result worth knowing
+before you build a replacement. Relight fires only on chunk *lifecycle* events:
+
+| Trigger | Path |
+|---|---|
+| load or generation completion | `0x42DFF0` clears the gate byte at `+0xC8`, then floods; the tick drains the queue at `world + 0x2E8` |
+| generation pipeline | `0x4CB930` → `0x41DA80`, six call sites |
+| tile rebuild | `0x4F1F50`, three call sites |
+| region activation | `0x4A0310` → `0x4F5310` → `0x4FA680`, three call sites |
+
+An exhaustive caller scan found **no edge at all** from the block setters
+`0x416200` or `0x4193D0` to any relight function. Placing or breaking a block
+does not update lighting on the server.
+
+### The per-face mask
+
+The `u16` at registry `+0x30` is four 4-bit groups, where group *g* pairs with
+the occlusion flag `0x10 << g` at `+0x2C`. The pairing is proved by the
+`0x1111`/`0x2222`/`0x4444`/`0x8888` masks in `0x4F8FE0` and `0x5B8200`, and by
+the dark tests in `0x46E6xx` and `0x4CBE...`.
+
+`0x422CB0` writes the groups as: bit 0 = direct hit, bits 1 and 2 = near and far
+classified by a travel counter against a limit, bit 3 = a companion-entry stamp,
+with the group chosen as `(face + 2) & 3`. Each group is cleared wholesale per
+call by `0x46E5E0` in the driver finaliser.
 
 - The `id → catalogue[id]` lookup. The id-to-name table in the section above is
   inferred, not proven; the catalogue and the block id are assumed to be the
