@@ -16,7 +16,7 @@ the client, S to C by the server.
 | `0x0A` | S to C | 19 | Disconnect | `[0A][reason][17 bytes]`, reason 5 = auth failed |
 | `0x0B` | C to S | 1 | Disconnect | `[0B]` |
 | `0x7D` | C to S | 2 | LAN discovery request | `[7D][flags]`, flags `02` or `03` |
-| `0x7E` | S to C | 37 | LAN discovery reply | `[7E][name:32][00][max:u8][00][current:u8]` |
+| `0x7E` | S to C | 37 | LAN discovery reply: name 32, max players, current count, password flag, query echo | see [`lan-discovery.md`](lan-discovery.md) |
 | `0x7F` | both | 4 or more | Ack | `[7F][flags][seq:u16]`, see [reliable.md](reliable.md) |
 | `0xBD` | C to S | 4 | Connect probe | `[BD][00][verLo][verHi]` |
 

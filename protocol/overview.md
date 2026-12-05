@@ -121,6 +121,22 @@ Client                                Login host                 Game server
   |                                     ...                          |
 ```
 
+## Connection sequence
+
+```
+Client                                Login host                 Game server
+  |                                      |                          |
+  |  POST login   user, pass, ver  ----->|                          |
+  |<---- "ok,<user>,<status>"             |                          |
+  |                                      |                          |
+  |  GET  servers                 ------->|                          |
+  |<---- "ip:port,ip:port,...,ok"         |                          |
+  |                                      |                          |
+  |  UDP connect packet (42 bytes) ------------------------------->|
+  |<------------------------------------------------ ConnectAccept  |
+  |                                     ...                          |
+```
+
 ### 1. Login
 
 `POST /login/login.php`, body `user=%s&pass=%s&ver=%s`.

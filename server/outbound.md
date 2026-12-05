@@ -51,7 +51,7 @@ from the pseudocode.
 | `0x89`, `0x8A` | `0x4A3F50`, `0x49F8F0` | 11 + entity data | an entity comes into view | one player |
 | `0x8B`, `0x8C` | `0x4A3F50` | 6 | an entity leaves view | one player |
 | `0x8C` | `0x4A4810` | 6 | a player leaves | every other player |
-| `0x8D` | `0x4A43E0` | variable | block modification | one player |
+| `0x8D` | `0x4A43E0` | 9 + n | an entity changes state | the entity's owner |
 | `0x90` | `0x4A3680` | variable | inventory changes | one player |
 | `0x95` | `0x4A45E0`, `0x4A0310` | 6 | a request is rejected | one player |
 | `0x96` | `0x4A4BA0` | 13 | movement accepted | one player |
@@ -96,7 +96,7 @@ queue of pending updates per player, and for each entry sends one of `0xB2` to
 | `0x05` to `0x08` | `0x4A0310` | every tick, see [world-sync.md](world-sync.md) |
 | `0x09` | `0x4A1F20` | part of the world snapshot |
 | `0x0A` | `0x49DBA0`, `0x49DDD0`, `0x49F8F0`, `0x4A0310` | disconnect notice (19 bytes) |
-| `0x7E` | `0x49E0F0` | LAN discovery reply (37 bytes) |
+| `0x7E` | `0x49E0F0` | 37 | LAN discovery reply: server name, player counts, password flag, query echo — see [lan-discovery.md](lan-discovery.md) |
 
 ### `0x09` world snapshot section
 
@@ -128,6 +128,10 @@ then, per entity:
 6 bytes: ID, unwritten byte, sequence number, then a 2-byte value from
 `conn + 0x48`.
 
+The payload is a per-connection word stored on the **receiving** connection object
+itself, not any player or entity field. What `conn + 0x48` measures — client
+activity, a latency estimate, an echo of something the client sent — is unverified.
+
 ### `0x84`: queued updates
 
 ```
@@ -138,22 +142,206 @@ then, per entity:
 ```
 
 The entries are copied from a per-player queue at
-`owner + slot * 0x10 + 0x8448`. What an entry contains is not known, because
-the code that writes them was not found.
+`owner + slot * 0x10 + 0x8448`. Each entry is a **(region X, region Y)** pair in
+region-grid units, pushed by `0x4A3240` from the region unload and distance-cull
+paths. See [`../protocol/packets.md`](../protocol/packets.md).
 
-### `0x83`: entity target
+### `0x83`: the player was placed at a position
 
-11 bytes: ID, unwritten byte, sequence number, then two 4-byte values passed in
-by the caller.
+11 bytes: ID, unwritten byte, sequence number, then `X` as a 4-byte int at
+`[4..7]` and the low 3 bytes of `Y` at `[8..10]`.
+
+**The semantics were the interesting part.** The builder ends with a tail call to
+`0x4C1610` passing the same two values, and that function treats them as **integer
+world-grid coordinates**: it fires owner vtable `+0x84` for the eight neighbours
+around the point, then walks a square with the same per-slot view-radius getter the
+`0xAB` handler uses, calling the region lookup for each cell inside
+`dx² + dy² < (r-1)*r + r/4`.
+
+So `0x83` is not an "entity target set". It is **"this player has been placed at
+(X, Y)"** — a position notice, paired with a full re-sync of chunk visibility
+around the new location. Units are grid cells.
+
+One caveat: the declared buffer spans 12 bytes, so byte 11 — the high byte of `Y` —
+may or may not reach the wire. The transmit length lives in a register the
+decompiler does not show.
 
 ### `0x88`: chat
 
 ```
 [0]    0x88
-[2..3] sequence number
-[4]    text length, at most 125
+[1]    never written
+[2..3] sequence number of each receiving slot's own connection
+[4]    text length
 [5..]  text
 ```
+
+Three things worth knowing:
+
+- **The sequence is per receiver.** The builder loops the 64 slots and fetches each
+  connected slot's own sequence, so a broadcast chat produces a different sequence
+  per player.
+- **There is no terminator field.** The text is framed solely by the length byte.
+- **Messages over about 126 characters are silently dropped** — a guard wraps the
+  whole broadcast loop, and the sender is not told.
+
+An off-by-one is flagged but unresolved: the pseudocode computes the length byte as
+`strlen(text) - 1`, not `strlen`. Settling it needs a captured packet.
+
+### `0x9B`: the 60-second tick
+
+4 bytes, header and sequence only — **the payload is empty.**
+
+The builder does load a dword from `(vtable + 0x4C result) + 0x148` into a buffer
+slot, but at the documented 4-byte wire size it does not reach the wire. Either it
+is a dead store or the real size is 8. Flagged, not resolved.
+
+### `0xAD`: small action
+
+5 bytes: ID, unwritten byte, sequence, then the **low byte of the word at
+object `+4`**. Offset `+4` is the standard entity-id word in this codebase, so the
+payload is the low byte of the acting or affected entity's id.
+
+### `0xAC`: view distance accepted
+
+5 bytes: ID, unwritten byte, sequence, then a radius byte.
+
+**It does not echo the client's `0xAB` value.** Byte `[4]` is the server's
+*persisted per-slot* radius at `owner + slot + 0xB128`, read **before** the handler
+stores the new value. The reply therefore tells the client what the radius *was*,
+not what it now is.
+
+The clamped copy of the current request sits at buffer byte `[5]`, which drops off a
+5-byte wire. One earlier note recorded this packet as 6 bytes; the documented capture
+size is 5. Either way the semantics stand.
+
+That persisted byte is initialised at join from the client's connect value at packet
+offset `0x28`, clamped to 4..8, and overwritten only at the end of each `0xAC` run.
+The runtime clamp is 6..8.
+
+### `0x8D`: an entity changed state, not a block
+
+**This was documented as "block modification". That is wrong.** `0x8D` is built by
+`0x4A43E0` (owner vtable `+0x160`) and carries an entity serialization:
+
+```
+[0]       0x8D
+[1]       never written
+[2..3]    sequence
+[4..5]    subject entity id, u16
+[6]       tag byte
+[7..8]    serialized length, u16
+[9..]     the serialized blob, at most 0x1E8 bytes
+```
+
+It is triggered by entity state changes routed through `FUN_004A5E80` with tags
+**2, 6, 7, 8 and `0x4F`** — not by block edits at all.
+
+### `0x90`: fragmented inventory sync
+
+Built by `0x4A3680` (owner vtable `+0x134`).
+
+```
+[0..3]    ID, unwritten byte, sequence
+[4..5]    control word: cursor | 0x200 (force) | param_3 << 10
+[6..]     TLV records: {u8 inventory index, then len data bytes}
+```
+
+The dirty mask is at `player + 0x220`/`+0x224` covering the 56 slots, with the
+records themselves at `player + 0x97`, stride 7. **Record lengths come from the
+tag-to-length table in `FUN_004864C0`**:
+
+| Tag | Length |
+|---|---|
+| `0x00`, `0x7B`, `0x7A` | 1 |
+| `0x01`, `0x8F` | 4 |
+| `0x8E` | 2 |
+| `0xA0`, `0x99`, `0x3C`, `0x98`, `0x9B`, `0xC8`, `0x8D` | 3 |
+| anything else | 7 |
+
+### `0xA5`: region or area data
+
+Built by `0x4A4E90` (owner vtable `+0xE8`).
+
+```
+[0..3]    ID, unwritten byte, sequence
+[4..5]    h1, u16
+[6..9]    h2, u32
+[10..13]  h3, u32
+[14..]    raw blob
+```
+
+The three headers are chained `FUN_0051A030` digests — the same float-to-int
+conversion helper that produces the quantized Y in the nav packet. Sent to one slot.
+A sibling caller at dump lines 143204–143215 fans the same packet out with the same
+chunk-viewer gate as `0xA6`.
+
+### `0xA6`: entity list for a chunk
+
+Built by `0x4A4F90` (owner vtable `+0xEC`).
+
+```
+[0..3]    ID, unwritten byte, sequence
+[4]       count, 2 to 9
+[5..]     count × u16 entity ids
+```
+
+The chunk is resolved from `entity[0]` by dividing by 64 to get the grid cell, then
+the region lookup. It fans out to every slot whose `chunk + 0xCD[slot]` is 1 — the
+per-slot region viewer byte, the same gate the distance cull maintains.
+
+### `0xA8` and `0xAE`: entity owner values
+
+Both are keyed the same way: the owner is the player slot equal to the entity's
+`dword[1]`.
+
+| Packet | Builder | Size | Payload |
+|---|---|---|---|
+| `0xA8` | `0x4A3980` (vtable `+0x138`) | 6 | a value byte, then `(param_4 & 0x7F) \| 0x80` |
+| `0xAE` | `0x4A3A10` (vtable `+0x13C`) | 5 | a value byte only |
+
+`0xAE` is `0xA8` minus the second value and its bit-7 set flag.
+
+### `0xB2` to `0xB6`: the entity detail family
+
+**What selects between them:** `FUN_0047ABB0`, a handler-claim walk over the
+`owner + 0x4A4` chain. It returns a type from 1 to 5, plus a sub-index out-parameter
+that feeds `0xB3` and `0xB4`. When nothing claims, the builder falls through to
+`0xBA`.
+
+All five read their data through a *provider* object, using `vtable +0x18` and
+`vtable +0x1C` as indexed accessors.
+
+**`0xB2`** (type 1, about 21 bytes):
+
+| Offset | Source |
+|---|---|
+| `[4..5]` | word at provider `+0x14` |
+| `[6..7]` | provider `vtable +0xC` |
+| `[8..9]` | `ceil(ms at provider +0x28 / 1000)`, or `0xFFFF` |
+| `[10..13]` | gap, not written |
+| `[14]` onward | up to four records via `vtable +0x18` / `+0x1C`; the interleave order is unresolved |
+| last byte | `player + 0x368 == id && player + 0x36A` |
+
+**`0xB3`** (type 2, about 10 bytes): the id byte (low byte of provider `+0x14`),
+a sub-index below 4, `vtable +0x18(idx)`, the word at `provider + 0x2C + idx`, and
+`vtable +0x1C(idx)`. The field order remains ambiguous.
+
+**`0xB4`** (type 3, 22 plus name): a record from the provider's vector at
+`+0x7C`/`+0x80`.
+
+| Offset | Source |
+|---|---|
+| `[6..7]` | word at `(record + 0xC object) + 4`, conditional |
+| `[8..15]` | the two dwords at record `+0` and `+4` |
+| `[16..17]` | word at record `+8` |
+| `[18]` | byte at record `+0x15` |
+| `[20]` | name length |
+| `[21]` | flags — **bit 0 is required or the record is skipped**; bit 3 sets both `0x8` and `0x10` |
+| `[22]` onward | name, at most 32 bytes, from record `+0x20` |
+
+**`0xB6`** (type 5, 6 bytes) is a heartbeat: sequence plus the word at provider
+`+0x14`, and it arms a 10-second timer by setting `provider + 0x74 = 10000`.
 
 ### `0x89` and `0x8A`: entity enters view
 

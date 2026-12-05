@@ -344,9 +344,11 @@ The client side is narrower and separate: it validates 1..64 with a default of
 
 ## Login host
 
-The server registers with the login host `pg-auth.znw-gam.es` every 10 minutes
-and checks each player against it. The registration is gated by a byte set at
-startup; the `visiblelan` byte is separate and no reader of it was found.
+The server registers with the login host `pg-auth.znw-gam.es` every 10 minutes.
+The registration is gated by the byte at `owner + 0x8009`, which the config loader
+sets unconditionally — it is **not** gated by `visiblelan`. The `visiblelan` byte
+gates only the LAN discovery broadcast. See
+[`../protocol/lan-discovery.md`](../protocol/lan-discovery.md).
 
 A replacement login service is documented in
 [`../server/auth-flow.md`](../server/auth-flow.md).
