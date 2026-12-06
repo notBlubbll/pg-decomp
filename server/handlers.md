@@ -653,6 +653,21 @@ point.
 0049CB0F  call edx
 ```
 
+That the compared byte really is the opcode is now proved rather than inferred, from the packet
+derivation earlier in the same function:
+
+```
+0049C788  mov ecx, dword ptr [ebp + edx - 0x20c]   ; the 4-byte packet header word
+0049C796  movzx eax, cl                            ; eax = opcode
+0049C799  mov dword ptr [ebp - 0x234], ecx         ; stored, low byte = opcode
+0049C79F  cmp eax, 0xbd                            ; opcode > 0xBD -> drop entirely
+0049C7AA  movzx eax, byte ptr [eax + 0x49cc04]     ; size-class table
+0049C7B1  jmp dword ptr [eax*4 + 0x49cb78]         ; size switch
+```
+
+The `cmp eax, 0xbd / ja` bound also confirms the accepted opcode space is exactly `0x00`–`0xBD`,
+matching the range these docs describe.
+
 **3. The window handler forwards nothing.** `FUN_0049F3A0` in full (171 bytes) contains exactly
 two control transfers: the drop vcall through owner `+0x17C`, and `call 0x4A6C30`. Its callee
 `FUN_004A6C30` (164 bytes) allocates a 12-byte node, appends it under a `list<T> too long`
@@ -704,6 +719,26 @@ A caution on method, since it nearly produced a false claim: disassembling a fix
 from a function start runs past the end of small functions. `FUN_0049F3A0` is 171 bytes and ends
 at `0x49F44B`, so a `call edx` at `0x49F46D` visible in that window belongs to the *following*
 function, not to it. Function sizes must come from the decompiler header, not from the window.
+
+### What the client side adds — and the one thing still needed
+
+The direction table is internally consistent: the client's receive dispatcher (around client dump
+lines 214200–215460) has **no cases** for any of the opcodes these docs label client-to-server —
+`0x85`, `0x86`, `0x87`, `0x8E`, `0x8F`, `0x91`–`0x94`, `0x97`–`0x99`, `0x9C`, `0x9D`, `0xA0`,
+`0xA1`, `0xA4`, `0xA7`, `0xAB`, `0xB0`, `0xB1`, `0xB8`, `0xB9`, `0xBC`, `0xBD`. Those opcodes
+appear only in the client's *size-table* function (client dump lines 205942–206080 and 207407),
+which mirrors the server's and says nothing about direction.
+
+So the documented split is not inverted, and the ≥0x80 payloads are genuinely client-to-server
+traffic by the client's own expectations. The remaining unknown is narrower than it was: **what
+opcode values the live client actually emits on the wire.** Two ways to settle it, neither yet done:
+
+- trace the client's send builders (the functions that fill a buffer's first byte before handing it
+  to the reliable sender `0x52E5F0` or the inline `sendto` path), or
+- capture one exchange from a running client.
+
+A capture settles it in minutes; the static trace is a longer pass because opcode stores are not
+grep-able — Ghidra renders them as character literals or concatenations rather than named constants.
 
 **What does not change:** the field maps describe real code and the real wire format, so they
 remain the specification an emulator must implement. What changes is the claim that the shipped
