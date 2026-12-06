@@ -201,12 +201,24 @@ registry arithmetic documented in `block-id-names.md` — with the chunk reached
 array at `param_1 + slot*8 + 0xBD0`.
 
 So the stratum is: raw tile blob + block registry → `0x447AB0` → `0x5B3290` → `0x5A91B0`. The
-classified-entry output list at `+0x34`/`+0x38` is consumed inside the mesher's own second loop,
-and it is that loop's consumers — the face-run construction — rather than this pipeline that
-finish the vertex path.
+classified-entry output list at `+0x34`/`+0x38` is consumed **inside the mesher itself** — and the
+pass that does it is now pinned. `0x41C540` runs three passes over chunk data: Pass A walks the
+sorted index, fills the 0x54-byte classified nodes (`FUN_0042F2E0`) and initialises the per-face
+run tables; **Pass B walks `chunk+0x34` and builds the face runs**, reading the node's flag byte
+at `+0x13` (bit 1 selects the window short, bits 2/4/`0x20`/`0x40` gate faces), the Y-window `u16`s
+at `+0x03` and `+0x0A`, the orientation bytes at `+0x4E`/`+0x4F` (compared as `(b & 7) + 1` against
+`(b2 >> 5) + 1`), and the 12-bit id at `+0x02` to index the block registry and test bit 3 of
+`registry + 0xC` — the solid / sky-transparent bit; Pass C walks the list a third time and unlinks
+and frees the nodes that fail the build-context window, the region layer bound
+(`FUN_0040A1E0`) or the face-adjacency test (`FUN_0041FD60`).
+
+So the classified-entry list is produced, consumed and pruned all inside `0x41C540`; no external
+renderer consumes it, which is consistent with the scatter pipeline reading the raw chunk records
+instead.
 
 Still unverified, stated as such: which device slot and stride the upload uses (the `+0x10C` /
-stride-`0x2C` attribution came from the earlier candidate note and has not been read), and what
+stride-`0x2C` attribution came from the earlier candidate note and was not read), and what
+`FUN_005A91B0` computes.
 `FUN_005A91B0` computes.
 
 ## The function cluster
