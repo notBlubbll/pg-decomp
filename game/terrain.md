@@ -553,6 +553,31 @@ Three 81-byte biome strips and four summary dwords are computed at load by
 `0x4D45C0` and written near the end of the object; they are not stored in the
 file.
 
+### Open conflict on `+0x110`
+
+Two client-side readers treat chunk byte `0x110` as a **pointer**, not as the
+start of an inline grid:
+
+- the surface sampler `0x5A91B0` reads `puVar14[0x44]` — byte `0x110` — and then
+  dereferences the result five times as a layer descriptor (`+0xC` count, then
+  three parallel arrays at `+0x10`/`+0x14`/`+0x18`);
+- the chunk cloner `0x41B030` copies `*(int *)(src + 0x110)` into the
+  destination and then writes a byte inside the pointed-to object.
+
+The descriptor it expects is a `0x11D4`-byte structure — exactly
+`0x28 + 4*0x400 + 0x100 + boundary table` — whose four parallel `0x400` planes
+hold packed 4-bit values, with presence bitmaps at `+0x1028`/`+0x1108` and a
+`u16` height-boundary table at `+0x1128`. Two functions allocate precisely that
+size and initialise it with a `0x1000`-cell propagation (`0x548FA0` +
+`0x5493C0(..., 0x1000, ...)`).
+
+So the table rows above for `+0x110` and `+0x1110` are **unverified and
+probably shifted**: if `+0x110` is a pointer, the inline grids most likely begin
+at `+0x114`, which is also where the client constructor starts its `0x1800`-byte
+zero fill — and `0x1800` is exactly the two documented grid sizes added together.
+The conflict is recorded rather than resolved: no reader that indexes the grid
+from a verified base offset was located, so neither reading is currently proved.
+
 ### Biome strips
 
 `0x4D45C0` first resolves a **structure** out of an 8-slot cache vector at

@@ -184,10 +184,20 @@ the stride-`0x14` format belongs to the sky renderer.
 
 ### The terrain candidate — tested, and the data source corrected
 
-The scatter pipeline `0x447AB0` → `0x5B3290` → `0x5A91B0` was read, and the call chain is real
-(`0x447AB0` calls `0x5B3290`, which calls `0x5A91B0` twice). **But it does not consume the
+The scatter pipeline `0x447AB0` → `0x5B3290` was read, and the call chain is real
+(`0x447AB0` calls `0x5B3290`). **But it does not consume the
 mesher's `chunk+0x34` classified-entry list** — `0x447AB0` contains no read of that list, no walk
 of 0x54-byte entry nodes, and no call to the mesher's node machinery.
+
+The third hop originally guessed at this point — `0x5A91B0` — was later read and is **not** an
+upload stage at all. `0x5B3290` does call it, twice, but per *placed object*: `0x5A91B0` samples
+the terrain's four 4-bit surface channels at a world position (bilinear over the cell corners, with
+height-layer selection, via `0x54DDD0`) and the caller hands the four values straight to the
+object's `vtable+0x44` setter. Nine call sites across eight functions use that same
+produce-position / sample / consume-four-floats idiom. It is a world query — "what are the terrain
+surface values at this point" — so it colours scatter instances from the ground they stand on
+rather than contributing vertices. The chain shape is therefore a placement pipeline with a
+per-object side query, not a mesh upload.
 
 The offsets that seemed to match the entry-node fields are a different structure: `+0x44`/`+0x46`
 read as a `u16` min/max pair with a float derived as `value * *(float *)(rec + 0x30)` — the
@@ -200,9 +210,10 @@ variable-length tile entries (count masked `& 0x7F`, entries stepping in threes)
 registry arithmetic documented in `block-id-names.md` — with the chunk reached through a per-slot
 array at `param_1 + slot*8 + 0xBD0`.
 
-So the stratum is: raw tile blob + block registry → `0x447AB0` → `0x5B3290` → `0x5A91B0`. The
-classified-entry output list at `+0x34`/`+0x38` is consumed **inside the mesher itself** — and the
-pass that does it is now pinned. `0x41C540` runs three passes over chunk data: Pass A walks the
+So the stratum is: raw tile blob + block registry → `0x447AB0` → `0x5B3290` (scatter placement),
+with each placed object then asking `0x5A91B0` for the terrain surface values under it. The
+classified-entry output list at `+0x34`/`+0x38` is a separate concern, consumed **inside the mesher
+itself** — and the pass that does it is now pinned. `0x41C540` runs three passes over chunk data: Pass A walks the
 sorted index, fills the 0x54-byte classified nodes (`FUN_0042F2E0`) and initialises the per-face
 run tables; **Pass B walks `chunk+0x34` and builds the face runs**, reading the node's flag byte
 at `+0x13` (bit 1 selects the window short, bits 2/4/`0x20`/`0x40` gate faces), the Y-window `u16`s
@@ -217,9 +228,17 @@ renderer consumes it, which is consistent with the scatter pipeline reading the 
 instead.
 
 Still unverified, stated as such: which device slot and stride the upload uses (the `+0x10C` /
-stride-`0x2C` attribution came from the earlier candidate note and was not read), and what
-`FUN_005A91B0` computes.
-`FUN_005A91B0` computes.
+stride-`0x2C` attribution came from the earlier candidate note and was not read).
+
+`0x5A91B0` is no longer on that list, but three parts of it remain open. Which of its four 4-bit
+planes is which channel: four parallel planes blended bilinearly is the shape of a vertex colour,
+but it is equally the shape of four material weights, and nothing read names them — the object-side
+use is surface/ground state, so "surface attribute" is as far as the evidence goes. The precise
+out-slot mapping is also unsettled, because the four outputs are written through `in_ECX`,
+`in_EDX` and two stack pointers and the decompiler lost which register held which out-pointer; that
+four floats are produced and consumed is certain, which one lands in which consumer argument is
+not. And the class owning `vtable+0x40`/`+0x44` is unnamed — no RTTI was consulted. The full
+body-level decode is in `research/.opencode-findings/terrain-attribute-sampler.md`.
 
 ## The function cluster
 
