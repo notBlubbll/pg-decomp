@@ -44,10 +44,47 @@ call base+0x46E9C0
 ### `0x46B6E0` show a message box
 
 - `this` is expected in `EBX`, not `ECX`
-- Stack: two arguments
+- Stack: `(key=ecx, buf, flag, type)` — **four** stack slots, though Ghidra's body
+  keeps only two parameters and never mentions the fourth
+- The `type` immediate is the fourth slot. It is passed down towards
+  `FUN_004e8cc0` and is never read inside `0x46B6E0` itself, which is why it
+  survives as an immediate and why the patch could rewrite it at seven sites.
 
-The caller must set `EBX` before the call. This differs from the other
-functions here and is easy to get wrong.
+The caller idiom is `push <type>; push 0; push <buf>; mov esi,<keylen>;
+mov ecx,<key>; call 0x56C2F0; push rax; call 0x46B6E0`. `flag` selects the box
+style (0 → small, 1 → large).
+
+**The message-type table.** Types seen across all 22 emit sites:
+
+| Type | Flag | Meaning |
+|---|---|---|
+| `1` | 0 | generic info/OK box |
+| `2` | 0 | small connection-status HUD line; the two deleted `hudmultoffline` emitters |
+| `3` | 0 | authenticated variant of the tick name line — **remapped to `0x0A`** |
+| `5` | 0 | graphics/settings-applied notice |
+| `6` | 1 | prominent confirm box, e.g. world deletion — **remapped to `0x0A`** |
+| `8` | 0 | connect-screen error family (`hudenteraddr`, `hudfavexists`, `hudnoresolve`) — **remapped to `0x0A`** |
+| `9` | 0 | direct-connect failure — **remapped to `0x0A`** |
+| `0x0A` | 0 | post-patch catch-all that absorbed 3, 6, 8 and 9 |
+| `0x0B` | 0 | new-world name field empty |
+| `0x0C` | 1 | big box: sign-in failure |
+| `0x0D` | 0 | fatal "Model %s is missing or corrupt" — aborts the tick |
+| `0x0E` | 1 | big box: direct-connect reply result 3 |
+
+### `0x56C2F0` format-string registry lookup
+
+- Convention: `__fastcall`-style with `ecx` = the format-object key, `esi` = its
+  length in bytes, table = `[conn+0x10]`
+- `esi` is **not** a size class or a mode selector — it is `strlen(key)`, bounded
+  by `0xF`. Keys longer than 15 bytes never resolve. `0xC` is a 12-character key
+  (`hudenteraddr`, `hudfavexists`, `hudnoresolve`); `0xE` is 14
+  (`hudmultoffline`, `hudauthoffline`).
+- The slot is `FUN_0056c100(key, len)` — a byte-sum of the key taken modulo 64,
+  `(sum) & 0x8000003f` with sign correction
+- The table is 64 slots × 8 bytes; each slot holds a pointer to its entries and a
+  count. Entries are `0x14` bytes with the name at `+0` and the format string at
+  `+0x10`, scanned linearly with a `strcmp`-style compare
+- Returns the format string (e.g. `"%s ?"`, `"%s %s?"`) or zero
 
 ### `0x46B7E0` screen dispatcher
 

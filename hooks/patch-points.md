@@ -31,10 +31,11 @@ the visible part. The `.text` edits do eight things:
 
 This is the single most important thing to know before reading the rest.
 
-The nine remaps change immediates feeding `0x56C2F0` (the packet or message builder,
-243 callers) into `0x46B6E0` (post or enqueue message). Those are **UI message type
-ids**, not UDP game packet IDs. The game protocol — packet IDs `0x00` through `0xBD`,
-their layouts and serialization — is untouched by this patch.
+The nine remaps change immediates feeding `0x56C2F0` (a format-string registry
+lookup, 243 callers) and `0x46B6E0` (the message-box display). Those are **UI
+message type ids**, not UDP game packet IDs. The game protocol — packet IDs
+`0x00` through `0xBD`, their layouts and serialization — is untouched by this
+patch.
 
 Anyone worried the protocol documentation is invalid because of these remaps can stop
 worrying. It isn't.
@@ -110,9 +111,27 @@ also migrated from `+0xA20` to `+0xA4C`.
 
 ### UI message-type remaps
 
-Nine immediates changed from `{2, 3, 6, 8, 9}` to `0x0A`, feeding the message builder
-with format objects `hudenteraddr`, `hudnoresolve` and others. These are UI message
-types.
+**Seven** immediates changed from `{2, 3, 6, 8, 9}` to `0x0A`; the other two of the
+"nine" sites were **deleted outright** rather than remapped, so the count of
+sites neutralised is nine while the count of immediate remaps is seven:
+
+| Original type | Site | Message |
+|---|---|---|
+| `3` | main tick | the authenticated "connecting to server" HUD name line |
+| `6` | login screen | "Delete %s?" world-deletion confirmation |
+| `8` | connect screen | `hudenteraddr` — empty address field |
+| `8` | connect screen | `hudfavexists` — favourite already exists |
+| `8` | connect screen | `hudnoresolve` — host will not resolve |
+| `9` | `0x46E9C0` | direct-connect failure |
+| `2` | `0x46E560` tail | `hudauthoffline` — and the tail is already dead code, so this remap is inert |
+| `2` | `0x461C78` | `hudmultoffline` — **emitter NOP'd, message never posted** |
+| `2` | `0x46E3D8` | `hudmultoffline` — **emitter NOP'd, message never posted** |
+
+The user-visible effect is smaller than the byte count suggests: the HUD text and
+box style come from the format-object key and the flag argument, not from the type,
+so the same words appear in the same boxes. What collapses is the opcode tag —
+previously distinct ids 3, 6, 8 and 9 all become `0x0A`, and the two "multiplayer
+offline" warnings stop being posted at all.
 
 ### The window constant, `0x51DA48`
 
