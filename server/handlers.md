@@ -450,9 +450,42 @@ secondary table cannot host `+0xA0`. No `0x90` and no inventory mutation happens
 | `0xB9` | 6 | 1 | action byte |
 
 Both resolve the target through a lookup that ends at owner vtable `+0xD8` (`0xB8`) or `+0xDC`
-(`0xB9`, with the action riding in the low word of the second argument). The documented gate
-that the action must be below 4 and select a four-entry table lives inside that target, whose
-address could not be resolved from `.rdata` — so it is recorded as reported rather than verified.
+(`0xB9`, with the action riding in the low word of the second argument).
+
+That target is now resolved from the image rather than inferred: **owner vtable `0x52993C`,
+slot `+0xDC` → `FUN_004C2690`**. What it contains refutes the documented reading:
+
+```
+0x4C26A4  cmp ax,0x2        ; entity-type getter (vtable slot +4) must return 2
+0x4C26AD  cmp al,0x4        ; the action byte
+0x4C26AF  jae 0x4c26bb      ; reject when action >= 4
+0x4C26B6  call 0x494e30     ; a DIRECT rel32 call - there is no function table
+```
+
+So **"action < 4 selects a four-entry table" is wrong**: the bound is not a selector at all.
+It is a plain limit, tested once here and then a *second* time inside `0x494E30`
+(`cmp byte [ebp+8],4 / jae` at `0x494E45`). The action byte's real job is an equality check
+against the entity's own byte at `+0x78` (`cmp byte [esi+0x78],bl / jne` at `0x494E40`) —
+the requested action must match what the entity is already set up for — followed by a
+stride-6 index into a sub-record array (`iVar2 = iVar1 + (uint)param_5 * 6` in
+`FUN_00401910`, whose sole caller passes that same `+0x78` byte). Every action value takes
+the same code path; none of them branches to a different function.
+
+Downstream, the path records `5` into the entity's state byte at `+0x95`
+(`mov byte [esi+0x95],dl` at `0x494EB6`) and emits with subop `0x4F` (`mov dl,0x4f` at
+`0x494EBD`) — the same operation tag the `0x8D` emit side names for mount/rider/dismount,
+so the two findings corroborate each other from opposite ends.
+
+The client carries the identical function as `FUN_00558420` (50 bytes): the same
+`test/je`, the same `call edx` through `vtable+4`, the same `cmp ax,2`, the same
+`cmp al,4 / jae`, the same argument pushes, and the same `ret 0xc`. Only the final call
+target differs (`0x511420` vs `0x494E30`), so the bound is not a client-side invention.
+
+Two slot details worth having, both read directly from the image: slot `+0xD8` is **not** the
+sibling handler — `0x52993C + 0xD8` → `0x004BFA00`, a three-byte `ret 0xc` stub padded with
+`int3` that returns immediately without touching its arguments. And the `0x501C01` filler does
+not appear anywhere on this path.
+
 Byte 7 of `0xB9` is staged but its semantics are unproven; treat it as reserved.
 
 **An earlier note here called `0xB8` the dismount packet and `0xB9` a rider action, and pointed
