@@ -443,6 +443,71 @@ kind; only the shipped names exist (`creaturename2` Arachnid,
 be before a creature is sent to them. It is not behaviour. The earlier claim
 that the buckets are 4, 8, `0x10` and `0x20` was wrong.
 
+## Projectiles
+
+**Rock and Pomesor projectiles are one class with two vtables.** `0x4C7DA0` is
+the shared constructor (112 bytes) — it installs `SolidProjectile::vftable` and
+zeroes `+0x0C..+0x48`, and the factory then overwrites the vptr with the final
+table (`RockProjectile` `0x52A7BC`, `PomesorProjectile` `0x527474`, both ~80
+slots, identical except the destructor, slot 72 and slot 75). So nothing is
+projectile-type specific except those three slots.
+
+The layout is `0x64` bytes:
+
+| Offset | Field |
+|---|---|
+| `+0x04` | `u16` entity id (constructor argument) |
+| `+0x10`, `+0x14` | radius A `0.4` and radius B `0.8` |
+| `+0x1C/+0x20/+0x24` | position x/y/z (getter = vtable `+0x5C`) |
+| `+0x28/+0x2C/+0x30` | velocity x/y/z |
+| `+0x34/+0x38/+0x3C` | previous position |
+| `+0x40` | `u16` block-step / contacted tile Y |
+| `+0x42`, `+0x43` | facing mirror and grounded flags |
+| `+0x44`, `+0x48` | bounce energy and its previous copy |
+| `+0x4C` | contact-state byte |
+| `+0x50` | owner entity pointer |
+| `+0x58` | owner id (shooter) |
+| `+0x59` | countdown fuse (decremented each tick) |
+| `+0x5A` | `u16` age in ticks, saturating at `0xFFFF` |
+| `+0x5C`, `+0x5D` | stuck flag and persist flag |
+| `+0x60` | extra per-class state byte |
+
+**Movement** runs through vtable `+0xB8` = `FUN_004C7FF0`, the same slot the
+Monster tick uses, so the world tick `FUN_004A0310` drives every projectile once
+per tick. The real work is `FUN_00498920` (11 409 bytes, shared with the player
+physics): semi-implicit Euler with a fixed `dt = 0.05` —
+`y += vy*0.05 + 0.5*g*0.05²`, `vy += g*0.05` — where gravity comes from the
+class's own vtable slots `+0xD8` and `+0x10C`, so it is a per-class constant
+rather than a world setting. A swept step is only processed once its squared
+length exceeds `16.0`; collision response projects the velocity along the
+surface normal twice, damps the bounce to `×0.75`, and resets the bounce energy
+to `1.0`. A settled projectile (`+0x4E` set with zero derived velocity) takes a
+rest fast-path that costs nothing.
+
+**Hit detection** is a column-march DDA over the integer Y range between the old
+and new positions (`FUN_004FCE70` / `FUN_004FD0F0` / `FUN_004FD1D0` /
+`FUN_004FDAD0`), yielding up to 8 entity handles per cell. Both sides must
+consent through vtable `+0x48`, which reads the stuck flag, the owner pointer,
+and requires the owner alive and not the target — **so a projectile can never
+hit its own shooter**. A proximity pre-gate (`FUN_004C7A00`, ~6 units) filters
+candidates before the swept segment test.
+
+**On a hit** the contact class is written to `+0x4C` (1 block contact, 2 or 3
+entity or side contact), grounded to `+0x43`, the hit tile Y to `+0x40`, and
+`vt+0xDC` (`FUN_00498740`) fills a 3-float flash colour chosen from the hit
+flags — hit feedback, not damage. Against an entity, vtable slot 72 (`+0x120`)
+is called: for both projectile classes that slot is `0x4BD6C0`, the
+**`QuestEventPlayerCaughtObject` (type 8)** emitter, so every rock hit and every
+boss-projectile hit feeds the same quest event.
+
+**Despawn** is the 29-byte retire test at vtable `+0x44` (`FUN_004C8080`): a
+projectile dies once its age `+0x5A` exceeds 19 — a 20-tick, roughly one-second
+lifetime — unless the persist flag `+0x5D` is set, in which case it lives until
+the `u16` age saturates at `0xFFFF`. The independent fuse at `+0x59` counts
+down separately, and a stuck projectile (`+0x5C`) freezes integration while
+still aging toward the retire. Removal itself is the generic world-entity
+unlink plus `FUN_005016C7`; there is no projectile-specific destroy function.
+
 ## Items
 
 Records are 7 bytes. Byte 0 is the item type; the other six are attributes.
