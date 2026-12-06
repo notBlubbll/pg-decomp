@@ -330,6 +330,91 @@ per manager:
 Collect-all is opened by the town tick, the crash-site tick and the wildlife-area
 tick; collect-one runs from dialogue execute hooks through the peek-retire helper.
 
+### The story spine
+
+One quest object carries the world's narrative state: **`MainQuest`, factory type 0,
+id 0**, 200 bytes, vtable `0x52726C`. It is created once during world/server
+initialisation by `FUN_0047B840(0, 0, "")` and inserted through `FUN_004F6E10`, and
+only if none already exists.
+
+**Id 0 is structurally reserved.** The id allocator counts up from **1**, never
+handing out zero, and `cancelquest` begins by rejecting id 0 — so the spine quest can
+never be cancelled, and the 300-tick timeout cannot touch it either (that timeout only
+applies to non-zero ids).
+
+Every consumer resolves it the same way: `FUN_004F70D0` walks `world + 0x4A4` for the
+unfinished quest whose id matches, and **all thirteen call sites pass id 0** — each is
+preceded by `xor esi, esi` in the machine code. There is no parameterisation, and
+nothing about it is per-player. Dialogue availability, town routing, the crash-site
+tree and the town tick all read this one dword.
+
+The field is `quest + 0x24`, and it has **exactly one writer**: `+0x24 = local` in
+`FUN_0047A830`, executed only when the per-class advance handler returns non-zero. No
+packet, item or block handler writes it directly — those reach the counter only by
+posting quest events.
+
+```
+world tick / player action / damage / death / block place / object pickup
+   -> post a QuestEvent (nine types)
+   -> FUN_004C5C30 -> FUN_004F6F60 (walk world+0x4A4, skip finished)
+   -> FUN_0047A830:  local = stage + 1
+                     vt+0x28 = FUN_00476780(quest, &local, event, &result, &timeout)
+                     handler returns 0 -> clear +0x50, return, NO advance
+                     otherwise        -> +0x24 = local, re-arm timer
+```
+
+So advancement is **+1 per accepted quest event**. Two literal exceptions exist — the
+only direct stage writes anywhere in the image — and both are position gates that jump
+the stage regardless of events:
+
+| Jump | Condition |
+|---|---|
+| stage → **7** | inside ±320 / ±256 of the tracked point at `+0xBC`/`+0xC0` |
+| stage → **10** | inside a tighter ±172 / ±108 box |
+
+The legal domain is **0..18**: the save codec rejects anything above `0x12`, and value
+18 is allowed by the bound but has no `switch` case, so it is reachable and inert. Values
+19 and 20 are never produced intentionally.
+
+| Stage | What the code does there |
+|---|---|
+| 0 | constructor default; start state |
+| 1 | shares a switch arm with 3 |
+| 2 | consumes item type `0x03` sub `0x2E`; **the only stage where the edge-detector `vt+0x1C` returns false**; availability `==2` opens node 4 |
+| 3 | shares an arm with 1; availability and execute `==3` open node `0xd` |
+| 4 | spawns named `"raz"` / `"campsite"` |
+| 5 | spawns `"stonestruc"` (world ids `0x855`/`0x857`) |
+| 6 | searches chunk cells for pattern byte `0x2D` |
+| 7 | forced-jump target; position gate ±320/±256 |
+| 8, 9 | handled, no spawn recorded |
+| 10 | forced-jump target; tighter gate ±172/±108; uses `+0xAC`/`+0xB4` floats with squared distance 256 |
+| 11 | execute case 2 acts here; town routing `>11` opens node 13 |
+| 12 | execute case 3 acts here; `>12` opens node 19 |
+| 13 | `>13` opens node 22 |
+| 14 | **availability `==14`**; consumes item type **`0x8C`**, spawns the thing named `"cellar"` (world id `0x862`); event 7 compares squared distance against 2145.0 (≈46.3 units) |
+| 15 | **availability `==15`**; gates on squared distance 144.0 (12 units) from `(+0xAC,+0xB4)`, captures a target point into those fields, sets `+0xA9 = 1` |
+| 16 | spawns `"labyrinth"` (`0x861`); on `WorldUpdate` requires the block cell `(c*0x40+0x20)` within squared 6400 (80 units), then scans for an entity with `(+0x22 & 1) != 0` |
+| 17 | same spawn as 16 behind the `vt+0x1C` gate; the town tick flips its greeting pool above this |
+| 18 | reachable, inert — no switch case |
+
+Stages 11, 12 and 13 advance through the default +1 plus the dialogue re-arm at execute
+cases 2 and 3, which latch `+0x2C`, clear `+0x30`/`+0x34` and set `+0x50`.
+
+Two things worth stating plainly rather than dressing up:
+
+- **Two dialogue trees read the same dword with different numbers.** The town tree keys
+  on 11..18 while the crash-site tree keys on 2..4. Both resolve the same id-0 object,
+  so they are readings of one counter by two trees — not separate counters.
+- **The narrative mapping is only partly proven.** The labyrinth beats line up with the
+  dialogue tree (stage 14 consuming `0x8C` and spawning the cellar, stage 15 demanding
+  proximity, 16/17 spawning the labyrinth), but mapping the story's items — lit stick,
+  paper, combination note — onto item type bytes is *not* established. Only `0x8C` at
+  stage 14 and `0x03`/`0x2E` at stage 2 are proven consumption. Do not invent the rest.
+
+The counter survives save and load because it lives inside the per-class state blob
+written and read by vtable `+0x24` (`0x47AE90`, shared by `Quest::vftable` and
+`MainQuest::vftable`).
+
 **`0x47A830` is the quest advance function.** It contains **no per-class
 switch**. Everything class-specific is delegated to one virtual call,
 `vtable +0x28` on the quest object, which is the per-class advance predicate. The
