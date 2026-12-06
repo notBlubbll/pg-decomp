@@ -621,13 +621,22 @@ This also independently confirms, from a second call site, that **every path gat
 vtable `+0x60` is dead** — the monster despawn sweep's proximity-survival check was already
 documented as unreachable for this reason.
 
-One inconsistency left flagged rather than resolved: the routing claim above says `0xBD` goes to
-the reliable callback and "never to the dispatcher", yet its handler body sits inside the span
-of `FUN_0049E0F0`, which is where the other 29 handlers live. Those handler addresses
-(`0x49E2BE`, `0x49EC45`, …) are not standalone functions in the decompilation either — they are
-labels inside one merged span. So the two statements may both be true if the reliable path jumps
-into the same switch, but that has not been traced. What is certain is the code at the handler
-and what it cannot reach.
+One inconsistency was flagged here and has since been narrowed considerably, but not closed.
+Raw disassembly of `FUN_0049F3A0` (all 171 bytes) shows it contains **exactly two control
+transfers**: the drop vcall through owner vtable `+0x17C`, and `call 0x4A6C30` to queue the
+ack. There is no dispatch call and no tail jump into the handler switch. The callback pair was
+located in `.rdata` at VA `0x529AC0` — slot 0 = `0x49E0F0` (dispatcher), slot 1 = `0x49F3A0` —
+and neither function is called by name anywhere in the dump, so that table is their only entry
+point. A census of the binary finds **one** receive loop (`recvfrom` appears twice, both inside
+the same pump).
+
+So within the traced image, reliable-packet payloads are sequence-tracked, window-stored and
+acked, and then not dispatched — even though the dispatcher's switch plainly contains cases for
+opcodes at and above `0x80`, including block placement. Two readings remain open: either a second
+entry path exists that this pass did not locate, or those handlers are unreachable for reliable
+traffic. Establishing which would need the installer of the table at `0x529AC0` traced, which has
+not been done. **Do not treat `0xBD`'s inertness as evidence about this question** — its dead end
+comes from a different stub (`+0x60`) and stands on its own.
 
 ## Leaving the game
 
