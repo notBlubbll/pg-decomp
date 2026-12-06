@@ -488,10 +488,27 @@ The catalogue is also not the source of truth: `FUN_00463B60` pre-sizes the
 vector to 56 and writes its defaults only into slots a data file has not already
 filled, and it fills a sibling `alpha/*` texture-name vector at `ClientGUI +
 0x70C` — the whole family is a **GUI texture-name table**, file-driven, with the
-56-key list as the fallback. Residual risk, documented rather than closed: a
-reader could live in an undecompiled module (`Pangenesis.dll`, `PanLib.dll`,
-`OpenAL32.dll`) or behind the `ClientGUI + 0x138` resource object's virtual
-methods.
+ 56-key list as the fallback.
+
+**The "hidden reader in another module" risk is now closed.** An earlier version of this
+page left open the possibility that a catalogue reader lived in an undecompiled module,
+naming `Pangenesis.dll`, `PanLib.dll` and `OpenAL32.dll`. Those have been identified by hash:
+
+| File | MD5 | Identical to |
+|---|---|---|
+| `GAME\PanLib.dll` (664 064 B) | `4BAA95CD46900E5D8A6128C9FD847351` | `.server\PanLib\bin\Release\net11.0\PanLib.dll` |
+| `GAME\Pangenesis.dll` (199 680 B) | `90606A5AD7DBA204038CE1CEC6368CC3` | `.server\launcher\obj\Release\Pangenesis.dll` |
+
+Both are managed assemblies and both are **build outputs of the local `.server` C#
+solutions**, deployed into `GAME\` — not original game binaries. They therefore cannot
+contain an original-game reader, and decompiling them would document the reimplementation
+rather than the protocol. `OpenAL32.dll` is third-party audio; `libeay32`/`ssleay32` are
+OpenSSL. None is game logic.
+
+What remains genuinely unresolved is narrower than before: a reader could still hide behind
+the `ClientGUI + 0x138` resource object's virtual methods, whose class body is absent from
+the dump — a file-keyed loader reached through slots `+0x1C`, `+0x14`, `+0xC`, `+0x74` and
+`+0x78`.
 
 **And the definition table does not fill the gap.** Of the six ids only three
 have entries at all — `0x33` (index 25, sandside + metaldetail), `0x1B` (11) and
