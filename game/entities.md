@@ -256,7 +256,7 @@ writer sites were catalogued, all using the same idiom `if (+7 == 0) { … ; +7 
 | bomb timer expiry (3500 ticks) | `FUN_0040EAB0` → the universal killer |
 | peek-eye saturating age (2400 ticks) | `FUN_004A7560` |
 | work-area orphan | `FUN_004EACE0` |
-| container "dump and vanish" — packet `0x98`, scatters its 30 × 7-byte item records as world objects | `FUN_00482B10` |
+| container "dump and vanish" — scatters its 30 × 7-byte item records as world objects, then sets the vanish latch | `FUN_00482B10` |
 | pot burst — scatters its two 7-byte serializer slots | `FUN_004B3E00` |
 | pomesor-zone / respawn-zone completion | `FUN_00479EA0`, `FUN_004BD190` |
 | zone-sweep orphan reap | `FUN_004FC7B0` |

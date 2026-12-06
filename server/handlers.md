@@ -33,7 +33,7 @@ A 6-byte reliable packet built by `0x4A45E0`:
 |---|---|
 | 0 | `0x95` |
 | 2 to 3 | reliable sequence number |
-| 4 | reason, chosen by the handler |
+| 4 | **echoed tag** — a byte copied from the originating client packet, not a server-chosen reason (see [`../protocol/packets.md`](../protocol/packets.md)) |
 
 Bytes 1 and 5 are not initialised by the builder.
 

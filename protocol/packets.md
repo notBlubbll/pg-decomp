@@ -241,7 +241,26 @@ seed, or `0x0B` was sent).
 | `0x8B` | 6 | Despawn | `[8B][id:3][u16]` |
 | `0x8C` | 6 | Despawn | `[8C][id:3][field:u16]`, low 6 bits of field = slot |
 | `0x90` | variable | InventoryUpdate | sent after an inventory change |
-| `0x95` | 6 | Reject | `[95][--][seq:u16][reason][--]`, the shared rejection reply |
+| `0x95` | 6 | Reject / request-cancel | `[95][uninit][seq:u16][tag][uninit]` — byte 4 **echoes a byte from the originating client packet**, it is not a server-assigned reason code |
+
+**`0x95` is not a reason-code channel.** The server never invents a reason: every emitter
+copies a byte out of the packet that triggered it, and the client consumes it as a
+**pending-request tag** to cancel the matching outstanding request. The echo positions are:
+
+| Incoming packet | Byte echoed into `0x95[4]` |
+|---|---|
+| `0x85` block place, immediate path | packet byte 12 |
+| `0x85` deferred path (tick revalidation) | record byte 12, i.e. the same original packet byte 12 |
+| `0x86` interact / harvest | packet byte 16 |
+| `0x8E` action with held item | packet byte 18 |
+| `0x8F` place / target action | packet byte 14 |
+| `0x9C` block hit/break | last byte of the block record (byte 23) |
+| `0x9D`, second form | last byte of its record (byte 19) |
+
+So an emulator must echo the *same byte position* the real server does, or the client will
+fail to match and cancel the wrong outstanding request. Two emitter origins exist in total:
+the shared builder at five call sites, plus one inline site in the tick for the deferred
+`0x85` revalidation path.
 | `0x9B` | 8 | EntityAction9B | `[9B][id:3][value:u32]` |
 | `0x9E` | 8 + L | NamedRecordPush | `[9E][00][seq:u16][len:u8][kind:u8][key:u16 echo][text:L]`, L ≤ 47 |
 | `0xA3` | 6 | PlayerStatChange | `[A3][00][seq:u16][value:u16]` from `player + 0x31C` |
@@ -309,10 +328,38 @@ skipping that record — so one stale id silently drops every subsequent entity 
 | ID | Size | Name | Layout |
 |---|---|---|---|
 | `0x84` | variable | InventoryData | `[84][3 bytes][count:u8][pad:u8][count x 8 bytes]` |
-| `0x88` | variable | Chat | `[88][seqLo][seqHi][00][len][text]` |
+| `0x88` | variable | Chat | `[88][uninit][per-receiver seq:u16][len][text]`, text starts at offset 5, len ≤ 126 |
+
+Chat has **no plain-message path**: the inbound `0x87` case is inlined in the dispatcher and
+every payload goes through the command tokenizer, so unrecognised text dies silently and only
+the `say` command broadcasts. The broadcast sink sends to **every in-use slot globally**, with a
+per-receiver sequence number and a fixed 128-byte copy of the text. Join and leave messages are
+real `0x88` packets from that same sink — "<name> joined the game" and "<name> left the game" —
+so they are not merely cosmetic console output.
 | `0x8D` | variable | BlockModify | `[8D][3 bytes][xyz:u32][len:u16][data]` |
-| `0x90` | variable | BlockInventoryUpd | `[90][3 bytes][count:u16 & 0x1FF][count x 4 bytes]` |
-| `0xBA` | variable | Notification | `[BA][3 bytes][u32][flags:u32][count = u32[0x0C] >> 24][count bytes]` |
+| `0x90` | variable | InventorySync | `[90][uninit][seq:u16][ctrl:u16][TLV stream from offset 6]` |
+
+`0x90` carries inventory changes as a **TLV stream**, not fixed-size entries. The `u16` at
+offset 4 is a **payload byte count**, and both binaries' validators compute the size as
+`(u16 & 0x1FF) + 6`; earlier notes here describing `count × 4 bytes` entries, and the client
+page's `6 + 7 × count`, are both refuted — neither multiplier appears anywhere. Control bits:
+bit 9 (`0x200`) forces the send, and bits 10–15 carry a context word the block-place validator
+fills from the client's own packet bytes 12–15. Each TLV is a slot index byte followed by that
+slot's data, length taken from a tag→length table, emitted in slot order over the player's 56
+dirty-masked 7-byte records. The stream flushes at 488 bytes, so a large batch becomes several
+packets. It goes **only to the acting player** — no broadcast, no region gating — the masks are
+cleared afterwards so each change is reported exactly once, and every changed slot additionally
+triggers a parallel `0x9E` metadata push.
+| `0xBA` | 16 + L | NamedDefinitionNotice | `[BA][uninit][seq:u16][id:u32][word1:u32][rec8][rec9][seconds:u8][nameLen:u8][name:L]` |
+
+`0xBA` is the tick's **fallback for entity-detail updates no handler claimed**. The every-5-tick
+walk tries to claim an update through the quest chain, which picks `0xB2`–`0xB6` by type; when
+nothing claims it, the named-definition record is sent instead. The client registers it by id,
+using `seconds × 1000` ms as a duration and firing a notification event when the seconds field is
+zero. The two dwords at offsets 4–11 are staged into the packet but the flags dword is
+observably ignored by this client build. An earlier note here described the tail as a
+count-prefixed sub-block; the mechanic was right but the reading was wrong — the "count" *is*
+the name length and the trailing block *is* the name string.
 
 In `0x8D` the coordinate word packs X in bits 0 to 9, Y in bits 10 to 19 and Z
 in bits 20 to 31.

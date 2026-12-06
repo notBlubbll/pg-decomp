@@ -60,7 +60,7 @@ Variable-length IDs take their length from a field in the packet:
 | `0x87`, `0x88` | 6 + length byte at offset 5 |
 | `0x89`, `0x8A` | 12 + (`u32` at offset 8 >> 16) |
 | `0x8D` | 10 + `u16` at offset 8 |
-| `0x90` | 6 + 7 × (`u16` at offset 4 & 0x1FF) |
+| `0x90` | `(u16 at offset 4 & 0x1FF) + 6` — a payload byte count plus header, not an entry count times a fixed stride |
 | `0x98` | 20 + 2 × ((`u32` at offset 16 >> 8) & 0x3F) |
 | `0x9E` | 8 + byte at offset 4 |
 | `0xA5` | 20 + byte at offset 16 |
