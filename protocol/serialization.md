@@ -255,6 +255,35 @@ Sizes are variant 0 / variant 1 / variant 2 unless noted:
 `u32`, `u32` and `u16` at `+0x10`, `+0x14` and `+0x18`. They have **zero variant-2
 sync** — they are only ever sent in full or spawn form, never as deltas.
 
+### Variant-2 emission matrix
+
+This is the table a replacement server needs to emit snapshot section `0x09` correctly.
+Body sizes are the bytes *beyond* nothing — each record is `u16 entity id` + `u8 version`
++ this body, so a zero-body class costs 3 bytes on the wire.
+
+| Type | Class | v2 body | What it carries |
+|---|---|---|---|
+| `0x01` | Player | **8 B** | Custom, not core-based: three `u16` positions (y-axis adjusted by the `+0x43` sign and `+0x44` magnitude), a flags byte (bit 0 `+0x42`, bit 1 `+0x93`, bits 2–4 `(+0x5C & 7) << 2`, bits 5–7 `+0x5D << 5`), then a heading byte. **Same size as Monster but not wire-compatible with it.** |
+| `0x02` | Monster | **8 B** | Core plus a flags byte (`+0x42`, `(+0x5C & 7) << 2`, `+0x5D << 5`) and a heading byte at ×1/64 turn with a `π/2`-ish bias |
+| `0x03` | DroppedItem | **7 B** | Core plus the per-tick sync byte `+0x5C` |
+| `0x09` | Bomb | 6 B | Core only; subop ignored |
+| `0x0A` | Egg | 6 B | Core only on v2 — its hatch triggers are zero-byte wire events; DNA travels on v0/v1 |
+| `0x0B`–`0x0D` | MagicProjectile | 6 B | Core only |
+| `0x12`–`0x15`, `0x1A` | ArrowProjectile | **7 B** | Core plus the landed/stuck byte `+0x5E` |
+| `0x1B` | GrappleTarget | **0 B** | Static; its tail exists only on v0/v1 full passes |
+| `0x26` | MovingPlatform | 6 B | Custom: three `u16` — two position words quantised ×1/32 plus `+0x58`. Axis mapping is partially lost in decompilation; emit mechanically as `[u16][u16][u16]` |
+| `0x27` | RotatingPlatform | **0 B** | Shared base is v0/v1-only |
+| `0x29` | MaterialGib | 6 B | Reuses the core directly — gibs are position-only movers |
+| `0x2C` | RockProjectile | 6 B | Core only; its v0 quirks don't touch v2 |
+| `0x2D` | PomesorProjectile | 6 B | Core only |
+| `0x31` | Pomesor (boss) | 6 B | Core delta only; the state quad crosses solely on v0 full passes |
+| `0x33` | PeekEye | **7 B** | Core plus a heading byte at ×1/64 turn |
+| others | fixtures, statics, v0-only classes | **0 B** | Bare 3-byte records |
+
+The maximum body is therefore **8 bytes**, which retires the earlier "up to 20 bytes"
+claim. The two 8-byte classes are the trap: identical length, incompatible internal
+layout, so a size check alone will not catch sending a Monster frame for a Player.
+
 ## The Pomesor boss
 
 The boss serializer is `0x4AE890`:

@@ -48,7 +48,7 @@ from the pseudocode.
 | `0x83` | `0x4A4B10` | 11 | entity target set | one player |
 | `0x84` | `0x4A33A0` | 5 + 8 per entry | queued updates exist | one player |
 | `0x88` | `0x4A4640` | 5 + text length | chat or server message | every connected player |
-| `0x89`, `0x8A` | `0x4A3F50`, `0x49F8F0` | 11 + entity data | an entity comes into view | one player |
+| `0x89`, `0x8A` | `0x4A3F50`, `0x49F8F0` | 12 + body | an entity comes into view | one player |
 | `0x8B`, `0x8C` | `0x4A3F50` | 6 | an entity leaves view | one player |
 | `0x8C` | `0x4A4810` | 6 | a player leaves | every other player |
 | `0x8D` | `0x4A43E0` | 9 + n | an entity changes state | the entity's owner |
@@ -351,31 +351,51 @@ a sub-index below 4, `vtable +0x18(idx)`, the word at `provider + 0x2C + idx`, a
 
 ### `0x89` and `0x8A`: entity enters view
 
+One builder serves both (`0x4A3F50`), with an identical **12-byte** header. An earlier
+version of this page gave 11 bytes and had the sequence and entity id in the wrong
+order:
+
 ```
 [0]    0x8A normally, 0x89 in one case
-[2..3] entity id
-[4..5] sequence number
+[1]    never written
+[2..3] sequence number
+[4..5] entity id
 [6..7] entity type
-[8]    entity byte at +0x18
-[9..10] size of the entity data that follows
-[11..] entity data, at most 488 bytes
+[8]    entity class byte (the object's +0x18)
+[9]    never written
+[10..11] size of the entity data that follows
+[12..] entity data
 ```
 
-`0x49F8F0` also builds `0x8A` when a player joins, once for each player
-already in the world.
+The size guard is strictly `measured < 0x1E9`, i.e. under 489 bytes of body; at or above
+it nothing is sent.
+
+**There are no length-prefixed name or animation fields.** That reading came from a
+capture-era guess. Names ride inside the body as fixed-width fields — for a Monster the
+name is 47 bare bytes taken from `+0x96` at body offset 38 — so an emulator encodes a
+fixed record per type, not a string.
+
+What selects `0x89`: exactly one producer, the region-driven broadcast `FUN_004A3DC0`,
+which loops all 64 slots requiring slot-active, `region + 0xCD + slot == 1`, the entity's
+own visibility getter non-zero, and the region transient gate clear. Every other path
+uses `0x8A`: directed batch enter-view (`FUN_004A2830`), player join (`FUN_0049F8F0`),
+and region-crossing transitions (`FUN_004A3EB0`). The client's only opcode-dependent act
+is a single vtable call taking `1` when the opcode was `0x89`.
 
 ### `0x96`: movement accepted
 
-13 bytes: ID, unwritten byte, sequence number, two 4-byte coordinates, a flag
-byte and a yaw byte. The yaw byte is computed from the player's facing angle
+**16 bytes on the wire**, not 13: ID, unwritten byte, sequence number, two 4-byte
+coordinates, a flag byte, a yaw byte, then two padding bytes that are the spillover of a
+fused 4-byte store at offset 14. The yaw byte is computed from the player's facing angle
 at `player + 0x18`:
 
 ```
 yaw = round((angle / 3.1415927) * 128 + 256.5)
 ```
 
-The server only sends it when the flag byte is zero or the new coordinates
-differ from the old ones.
+The server only sends it when the flag byte is zero or the new coordinates differ from
+the old ones. Note that the client decodes the yaw with no unbiasing, so the `+256.5`
+term must be reproduced verbatim rather than corrected.
 
 ### `0x8B` and `0x8C`: entity leaves view
 

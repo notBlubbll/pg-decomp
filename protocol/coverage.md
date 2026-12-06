@@ -165,9 +165,14 @@ Still genuinely open, and stated as such rather than guessed:
 - `0xB2`: the intended semantic pairing of the eight bytes at offsets 12..19, beyond the
   mechanical `(12+i, 16+i)` interleave the client performs.
 - `0xBB`: the argument to the client's single handler call, lost in the decompilation.
-- `0x94`: still uninterpreted. Size 8 is known from the validator; no decode pass targeted it.
-- `0x89`/`0x8A`: spawn and anim shapes are known, but the trailing name and animation fields
-  are only partly resolved. No decode pass targeted them either.
+- `0x26` MovingPlatform: which getter float feeds which wire slot.
+
+Closed since the first audit: `0x94` is a **client-to-server** activate-object packet
+(`[94][pad][seq][targetIdLo:u16][action:u8][pad]`), handled for real by the server into a
+per-slot interaction triple whose consumers are nowhere visible — so ignoring it with
+bookkeeping is observationally safe. `0x89`/`0x8A` are one 12-byte-header frame with no
+name or animation fields; names ride in-body as fixed-width records. And the `0x09` record
+shape is settled: entity id plus version plus a body of at most 8 bytes.
 
 One caveat that applies to all of it: every wire length here is inferred from the two
 binaries' validators, which agree with each other. No captured traffic was available to

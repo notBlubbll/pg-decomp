@@ -234,8 +234,8 @@ seed, or `0x0B` was sent).
 |---|---|---|---|
 | `0x82` | 6 | EntityDespawn | `[82][id:3][field:u16]` |
 | `0x83` | 12 | EntityTargetSet | `[83][id:3][target1:u32][target2:u32]` |
-| `0x89` | variable | EntitySpawn | `[89][id:3][u32][u16][nameLen:u16][name]` |
-| `0x8A` | variable | EntityAnim | `[8A][id:3][u32][u16][animLen:u16][anim]` |
+| `0x89` | 12 + body | EntitySpawnBroadcast | `[89][pad][seq:u16][entityId:u16][type:u16][class:u8][pad][bodySize:u16][body]` |
+| `0x8A` | 12 + body | EntityEnterView | identical frame to `0x89` |
 | `0x8B` | 6 | Despawn | `[8B][id:3][u16]` |
 | `0x8C` | 6 | Despawn | `[8C][id:3][field:u16]`, low 6 bits of field = slot |
 | `0x90` | variable | InventoryUpdate | sent after an inventory change |
@@ -284,9 +284,23 @@ client-side lookup key; an earlier note called it "the low byte of the acting en
 which understates it. `0xAF` is live but payload-dead: the client ignores the dword and only
 sets a status bit.
 
-In `0x09` the `u16` at offset 2 is the size in bytes of the entry area, not a
-count. Each entry is a `u16` type ID, a `u8` counter, then 3 to 20 bytes that
-depend on the entity type.
+In `0x09` the `u16` at offset 2 is the size in bytes of the entry area, not a count.
+Each record is a **`u16` entity id** — not a type id, an earlier version of this page had
+it wrong — followed by a **`u8` wrapping version byte**, then the variant-2 body for that
+entity's class.
+
+**The largest variant-2 body is 8 bytes.** An earlier claim of "3 to 20 bytes depending on
+the entity type" is disproved: core movers are 6 bytes total, Monster and Player are 8 with
+incompatible internal splits, DroppedItem/ArrowProjectile/PeekEye are 7, MovingPlatform is
+a custom 6, and every fixture, static or v0-only class emits a bare 3-byte record with no
+body at all. The full per-type emission matrix is in
+[`serialization.md`](serialization.md).
+
+Two transport facts matter for an emulator. The section rides coalesced inside datagrams of
+at most 512 bytes, either behind `0x7F` ring acks or appended to world-sync packets, on a
+roughly 50-tick burst cycle. And the client has an **abort rule**: if an entity id fails to
+resolve through its lookup accessor, it breaks out of the *whole* section rather than
+skipping that record — so one stale id silently drops every subsequent entity in the batch.
 
 ## Inventory, chat, events (server to client)
 
