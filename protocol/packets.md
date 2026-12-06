@@ -155,7 +155,16 @@ which `0xA8` writes.
 
 Axis order is settled: the `u32` at offset 8 is **X**, the `u16` at offset 4 is **Y / up** (a
 blended middle coordinate, excluded from all grid math), and the `u32` at offset 12 is **Z**.
-Values are rounded floats, so emit `round(coord)` in each slot.
+Values are rounded floats, so emit `round(coord)` in each slot — and the rounding is
+half-away-from-zero, not to-nearest-even, because the builder adds or subtracts `0.5` from
+`0x52B4E0` according to the sign before calling `FUN_0051A030`.
+
+**The shipped server misplaces this blob.** Its own length field (offset 16), its send-size
+calculation (`L + 20`) and the client's parse all agree on a 20-byte header — but its blob copy
+destination is offset **17**, three bytes early, so the first three blob bytes are lost into the
+pad zone and the client ingests three bytes of uninitialised stack as the blob tail. The
+layout row above is the *correct* one and is what an emulator must emit; see `server/outbound.md`
+for the instruction-level proof and the arithmetic.
 
 **One asymmetry to be aware of rather than reproduce blindly:** the server builder copies its
 blob to offset 17 while both clients' validators and the receiver read offset 20. Emit at 20 —

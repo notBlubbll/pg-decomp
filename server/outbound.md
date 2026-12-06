@@ -267,20 +267,54 @@ tag-to-length table in `FUN_004864C0`**:
 
 ### `0xA5`: region or area data
 
-Built by `0x4A4E90` (owner vtable `+0xE8`).
+Built by `0x4A4E90` (owner vtable `+0xE8`). The documented layout was wrong in three ways and is
+corrected here — the builder was re-read at instruction level, because the Ghidra pseudocode for it
+misleads: it shows no length write at all and models the blob buffer as starting at offset 17, which
+is exactly what produced the old "raw blob at 14, no length" reading.
 
 ```
-[0..3]    ID, unwritten byte, sequence
-[4..5]    h1, u16
-[6..9]    h2, u32
-[10..13]  h3, u32
-[14..]    raw blob
+[0]       opcode 0xA5
+[1]       never written (stack garbage) — send 0
+[2..3]    seq, u16 LE
+[4..5]    Y, u16  — round-half-away-from-zero of the float arg
+[6..7]    pad    — never written; send 0
+[8..11]   X, u32 — same rounding
+[12..15]  Z, u32 — same rounding
+[16]      N, the blob length in bytes — must be non-zero or the client skips the copy
+[17..19]  pad
+[20..20+N) blob
 ```
 
-The three headers are chained `FUN_0051A030` digests — the same float-to-int
-conversion helper that produces the quantized Y in the nav packet. Sent to one slot.
+The three coordinates are **three independent float arguments** (`ebp+0xC`, `ebp+0x10`,
+`ebp+0x14`), each negated-adjusted by ±`0.5` from `0x52B4E0` by the sign test and converted by
+`FUN_0051A030`. They are **not** chained digests, and their widths differ — Y is stored as `u16`,
+X and Z as `u32`.
+
+**The shipped builder has an off-by-three bug.** It writes the length byte at offset 16 and
+enqueues `L + 20` bytes, both consistent with the 20-byte header above — but its blob copy
+destination is `lea eax,[ebp-0x17]`, i.e. **offset 17, three bytes early**. A correct build would
+use `ebp-0x14`. There is exactly one copy site in the whole function (the disassembly runs from
+`0x4A4E90` to `ret 0x18` at `0x4A4F8C` and contains no write to `ebp-0x14`).
+
+The client, by contrast, is self-consistent: its validator expects `byte[16] + 0x14`
+(`byte16 + 20`), its handler reads the length from byte 16 and the blob from offset 20, and the
+server's own send-size calculation also assumes 20. So the server's length field, its send size and
+the client's parse all agree on a 20-byte header; only the server's payload copy deviates.
+
+Consequence on the wire, stated as arithmetic inference rather than observation: with the stock
+server, `blob[0..2]` land in the pad zone and are lost, the client copies bytes 20..19+N, and the
+frame's final 3 bytes are uninitialised stack that the client ingests as the blob tail. Framing is
+unaffected, so coalescing and sequence gating still work — only the blob content is shifted. Also
+indicative: the security cookie sits at `F+36`, so any `N ≥ 20` would smash it, which suggests the
+shipped blobs are all under 20 bytes.
+
+An emulator should **emit the layout above with the blob at 20**. That is not a workaround for the
+server bug — it is what the client parses, and the validator, the handler and the server's own size
+calculation all already assume it. Only bit-exact replication of the broken feature would require
+copying at 17, and no evidence says any client ever got a usable blob out of the stock path.
+
 A sibling caller at dump lines 143204–143215 fans the same packet out with the same
-chunk-viewer gate as `0xA6`.
+chunk-viewer gate as `0xA6`. Sent to one slot.
 
 ### `0xA6`: entity list for a chunk
 

@@ -156,8 +156,6 @@ published name rather than a guess:
 
 Still genuinely open, and stated as such rather than guessed:
 
-- The `0xA5` blob-offset asymmetry (server copies to 17, clients read 20) is documented but its
-  cause is not explained — emit at 20.
 - `0xB9`'s action gate lives behind a target whose address could not be resolved from `.rdata`, so
   "action < 4 selects a four-entry table" is recorded as reported, not verified.
 - `0xBD`'s dispatch path, and the wider question it exposed, are now **resolved**: the client emits
@@ -184,7 +182,19 @@ any builder branch (uninitialised padding that leaks into the client's subop arg
 there), and the length at 8–9 is the measured serialized-blob size gated `< 0x1E8`.
 - `0x8D`'s key/tag/gap fields are structurally decoded but their semantics are not assigned.
 
-**Closed since the first audit.** `0x9E`'s two record kinds are named (0 = `BlueprintMetadata`,
+**Closed since the first audit.** `0xA5`'s blob-offset asymmetry is explained: it is a genuine
+off-by-three **bug in the server builder**, not version skew and not a differing header-size
+assumption. The builder writes the length byte at offset 16 and enqueues `L + 20`, both consistent
+with the client's 20-byte header, but copies the blob to offset **17** (`lea eax,[ebp-0x17]` where a
+correct build uses `ebp-0x14`). The client's validator (`byte16 + 0x14`), its handler
+(`memcpy(…, param_1 + 5, byte16)`) and the server's own send-size calculation all agree on a
+20-byte header — only the server's payload copy deviates, so the shipped server loses the first 3
+blob bytes into the pad zone and the client ingests 3 bytes of uninitialised stack as the blob tail.
+Framing is unaffected. Emit at **20**, per the layout in `server/outbound.md`, and zero bytes 1,
+6–7 and 17–19 for determinism. The three coordinates are also corrected: they are three independent
+float arguments rounded via `FUN_0051A030`, **not** chained digests, and their widths differ (Y
+`u16`, X and Z `u32`).
+`0x9E`'s two record kinds are named (0 = `BlueprintMetadata`,
 1 = `PatternMetadata`, both proven by class-id getter stubs in each binary); `0xA5`'s axes are
 assigned (X, Y, Z); `0xA8`'s compare byte is settled as byte 5 by instruction address; and `0xB2`'s
 eight-byte structure turned out to have no pairing at all — three parallel planes, with an earlier
