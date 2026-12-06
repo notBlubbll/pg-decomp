@@ -167,7 +167,7 @@ reads the second operand four bytes further, giving **three parallel planes**: s
 four `valueA` bytes at 14–17, then four `valueB` bytes at 18–21, under one shared key. Byte 22 is
 the finalise flag; the `u16` at offset 8 is staged but never read by the client. The server's
 emit site is pinned raw at `0x4A163F`–`0x4A176F`.
-| `0xBB` | 16 | BroadcastTrigger | `[BB][00][seq:u16][u32][u32][u32]` — payload ignored by the client |
+| `0xBB` | 16 | WarpDestinationRemove | `[BB][00][seq:u16][u32 keyA][u32 keyB][u16 keyC][u16 pad]` — the triple keys one entry in the client's warp registry; the client deletes it and rebuilds its `warp_N` HUD buttons. `pad` is unused |
 
 **Three names on this page were wrong and are corrected here.** An earlier version
 called `0x96` "WorldInit, 310 to 509 bytes", `0xA2` "WorldDataA2" and `0xA5`

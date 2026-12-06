@@ -271,7 +271,7 @@ Body sizes are the bytes *beyond* nothing — each record is `u16 entity id` + `
 | `0x0B`–`0x0D` | MagicProjectile | 6 B | Core only |
 | `0x12`–`0x15`, `0x1A` | ArrowProjectile | **7 B** | Core plus the landed/stuck byte `+0x5E` |
 | `0x1B` | GrappleTarget | **0 B** | Static; its tail exists only on v0/v1 full passes |
-| `0x26` | MovingPlatform | 6 B | Custom: three `u16` — two position words quantised ×1/32 plus `+0x58`. Axis mapping is partially lost in decompilation; emit mechanically as `[u16][u16][u16]` |
+| `0x26` | MovingPlatform | 6 B | Custom: `[u16 round(X·32)][u16 round(Z·32)][u16 phase@+0x58 raw]` — the last word is an orbit phase, not a third coordinate |
 | `0x27` | RotatingPlatform | **0 B** | Shared base is v0/v1-only |
 | `0x29` | MaterialGib | 6 B | Reuses the core directly — gibs are position-only movers |
 | `0x2C` | RockProjectile | 6 B | Core only; its v0 quirks don't touch v2 |
@@ -283,6 +283,37 @@ Body sizes are the bytes *beyond* nothing — each record is `u16 entity id` + `
 The maximum body is therefore **8 bytes**, which retires the earlier "up to 20 bytes"
 claim. The two 8-byte classes are the trap: identical length, incompatible internal
 layout, so a size check alone will not catch sending a Monster frame for a Player.
+
+### The `0x26` display row, resolved
+
+The variant-2 body of a MovingPlatform is three `u16`s, and the axis question is now
+settled from the builder `0x49BA70` read at machine-code level:
+
+| Wire slot | Source | Encoding |
+|---|---|---|
+| bytes 0–1 | `entity+0x1C` = **X** | `round(X · 32) & 0xFFFF` |
+| bytes 2–3 | `entity+0x24` = **Z** | `round(Z · 32) & 0xFFFF` |
+| bytes 4–5 | `entity+0x58` = **orbit phase** | copied raw, no quantisation |
+
+Y (`entity+0x20`) **never appears on the v2 wire** — it rides the normal position setter
+along with the reconstructed X and Z. The axis order is fixed by the movement validator
+`0x4EF210`, whose sample triple is read as X, Z, Y against `+0x1C`, `+0x24`, `+0x20`
+respectively.
+
+The two position words are **deltas, not absolutes**: the consumer stores its own
+quantised centre and re-derives the delta with a modular `cmp 0x8000` wraparound, scaling
+back by `×1/32`. That makes the decode stateful — one dropped `0x26` record corrupts every
+subsequent X and Z for that platform, the same hazard the Creature core carries.
+
+`+0x58` is an angle in units of 1/65535 turn: the consumer computes `θ = 2pπ/65535`, then
+places the platform at radius 3.0 around the transmitted centre (`cos θ · 3.0` into the
+lift X slot, `sin θ · 3.0` into lift Z, zero into lift Y). The sentinel `0xFFFF` (−1)
+**zeroes the lift**, so the platform sits at its centre instead of orbiting. The client
+reproduces this exactly, with the whole entity layout shifted by four bytes
+(`+0x58`→`+0x5C`, lift triple →`+0x2C`/`+0x30`/`+0x34`).
+
+Emulation rule: emit `round(x*32) & 0xFFFF`, `round(z*32) & 0xFFFF`, and the phase word
+verbatim; never send Y in this body.
 
 ## The Pomesor boss
 

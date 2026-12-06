@@ -150,7 +150,7 @@ published name rather than a guess:
 | `0xB2`/`0xB3` | WorldEventB2/B3 | two forms of one attribute setter, emitted when an event is claimed |
 | `0xB4` | EntityState, generic layout | **NamedEntityState**, the only member carrying a name, with a removal arm |
 | `0xB5`/`0xB6` | BulkEntityState / EntityEventB6 | mode-1 and mode-0 arms of one apply function |
-| `0xBB` | WorldEventBB | broadcast refresh trigger — the client reads nothing but the header |
+| `0xBB` | WorldEventBB | **warp-destination removal** — payload `(u32, u32, u16)` keys one client warp-registry entry, which is then deleted and the `warp_N` HUD rebuilt |
 | `0xAC` | 5 bytes from a capture note | **6 bytes**: previous radius then new clamped radius |
 | `0xAD` | "low byte of the acting entity's id" | full `u16`, used as a client lookup key |
 
@@ -158,8 +158,6 @@ Still genuinely open, and stated as such rather than guessed:
 
 - The stat behind `0x9B`'s dword is range-checked to 250000..590000 and mirrored raw to the session
   object, but its game meaning is not named. (`0xA2`'s stat **is** now identified — health.)
-- `0x26` MovingPlatform: which getter float feeds which wire slot.
-- `0xBB`: the argument to the client's single handler call, lost in the decompilation.
 - The `0xA5` blob-offset asymmetry (server copies to 17, clients read 20) is documented but its
   cause is not explained — emit at 20.
 - `0xB9`'s action gate lives behind a target whose address could not be resolved from `.rdata`, so
