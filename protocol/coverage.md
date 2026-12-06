@@ -165,6 +165,9 @@ Still genuinely open, and stated as such rather than guessed:
 - `0xB2`: the intended semantic pairing of the eight bytes at offsets 12..19, beyond the
   mechanical `(12+i, 16+i)` interleave the client performs.
 - `0xBB`: the argument to the client's single handler call, lost in the decompilation.
+- `0x94`: still uninterpreted. Size 8 is known from the validator; no decode pass targeted it.
+- `0x89`/`0x8A`: spawn and anim shapes are known, but the trailing name and animation fields
+  are only partly resolved. No decode pass targeted them either.
 
 One caveat that applies to all of it: every wire length here is inferred from the two
 binaries' validators, which agree with each other. No captured traffic was available to
