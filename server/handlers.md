@@ -621,22 +621,68 @@ This also independently confirms, from a second call site, that **every path gat
 vtable `+0x60` is dead** — the monster despawn sweep's proximity-survival check was already
 documented as unreachable for this reason.
 
-One inconsistency was flagged here and has since been narrowed considerably, but not closed.
-Raw disassembly of `FUN_0049F3A0` (all 171 bytes) shows it contains **exactly two control
-transfers**: the drop vcall through owner vtable `+0x17C`, and `call 0x4A6C30` to queue the
-ack. There is no dispatch call and no tail jump into the handler switch. The callback pair was
-located in `.rdata` at VA `0x529AC0` — slot 0 = `0x49E0F0` (dispatcher), slot 1 = `0x49F3A0` —
-and neither function is called by name anywhere in the dump, so that table is their only entry
-point. A census of the binary finds **one** receive loop (`recvfrom` appears twice, both inside
-the same pump).
+### Reliable-packet dispatch: resolved structurally, with one question left
 
-So within the traced image, reliable-packet payloads are sequence-tracked, window-stored and
-acked, and then not dispatched — even though the dispatcher's switch plainly contains cases for
-opcodes at and above `0x80`, including block placement. Two readings remain open: either a second
-entry path exists that this pass did not locate, or those handlers are unreachable for reliable
-traffic. Establishing which would need the installer of the table at `0x529AC0` traced, which has
-not been done. **Do not treat `0xBD`'s inertness as evidence about this question** — its dead end
-comes from a different stub (`+0x60`) and stands on its own.
+The earlier inconsistency on this page is now traced to ground. Four pieces of raw evidence:
+
+**1. Who installs the callback table.** Two constructors store it, and both first install the
+NetworkServer vtable:
+
+```
+0049CE97  mov dword ptr [ebx],          0x52993C      ; NetworkServer vtable
+0049CE9D  mov dword ptr [ebx + 0x5434], 0x529AC0      ; callback sub-object at +0x5434
+0049D38D  mov dword ptr [edi],          0x52993C
+0049D399  mov dword ptr [edi + 0x5434], 0x529AC0
+```
+
+So `owner + 0x5434` — the "callback sub-object" base used throughout the reliable-layer notes —
+holds a pointer to the table at `.rdata` VA `0x529AC0`, whose slots are `0x49E0F0` (dispatcher)
+then `0x49F3A0`. Neither function is called by name anywhere, so that table is their only entry
+point.
+
+**2. The pump's branch polarity, from machine code.** Ghidra had it right:
+
+```
+0049CA96  cmp byte ptr [ebp-0x234], 0x80    ; opcode vs 0x80
+0049CA9D  mov ebx, dword ptr [edi]          ; ebx = callback table
+0049CAA5  jae 0x49CAD9                      ; opcode >= 0x80 -> second path
+          mov edx, dword ptr [ebx]          ;   < 0x80: slot 0 = dispatcher
+0049CAD5  call edx
+0049CAD7  jmp 0x49CB11
+0049CAD9  mov edx, dword ptr [ebx + 4]      ;   >= 0x80: slot 1 = window handler
+0049CB0F  call edx
+```
+
+**3. The window handler forwards nothing.** `FUN_0049F3A0` in full (171 bytes) contains exactly
+two control transfers: the drop vcall through owner `+0x17C`, and `call 0x4A6C30`. Its callee
+`FUN_004A6C30` (164 bytes) allocates a 12-byte node, appends it under a `list<T> too long`
+guard, and returns. Neither dispatches.
+
+**4. The pump is live and singular.** It is called from the network tick
+(`FUN_0049c710(local_358, param_1[0x150f])`, dump line 118356), and `recvfrom` appears exactly
+twice in the whole binary — both inside it.
+
+**Consequence, stated plainly:** in this binary, packets with opcode `>= 0x80` are size-validated,
+sequence-tracked, window-stored and acknowledged — and their payload bytes are then handed to
+nothing. The dispatcher's switch plainly contains cases for those opcodes, including block
+placement, chat and inventory, but the receive path cannot reach them.
+
+Two readings remain and cannot be separated without evidence this repo does not have:
+
+- a second entry path exists outside this binary or outside the decompiled modules — for
+  instance the integrated client-plus-listen-server build, which is a different artifact; or
+- the stock dedicated server genuinely does not process those opcodes, which would contradict the
+  assumption behind every inbound field map on this page.
+
+**What does not change:** the field maps describe real code and the real wire format, so they
+remain the specification an emulator must implement. What changes is the claim that the shipped
+server *executes* them. Until something distinguishes the two readings, treat "the server handles
+`0x85`" as unproven rather than established.
+
+This also reframes `0xBD`. Its inertness was previously striking because it singled out one opcode;
+in fact **every** opcode at or above `0x80` fails to reach a handler through this pump, and `0xBD`
+would die anyway on the zero-stub liveness check at `+0x60`. So `0xBD` is not an anomaly — it is
+the least noticeable instance of a structural property of the receive path.
 
 ## Leaving the game
 
