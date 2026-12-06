@@ -133,6 +133,18 @@ so the same words appear in the same boxes. What collapses is the opcode tag —
 previously distinct ids 3, 6, 8 and 9 all become `0x0A`, and the two "multiplayer
 offline" warnings stop being posted at all.
 
+**The full site census is 25 original emitters**, verified by scanning both binaries
+for every `call 0x46B6E0`: 22 byte-visible in the patched file, plus `0x45F96B`
+(overwritten by the manual state stamp — a 22-byte block including the call,
+replaced by `mov byte [edi+0xA15],2` and NOPs) and `0x46BB8D` (byte-intact but
+unreachable inside the killed `0x46B7E0` dispatcher tail, message `hudnoupdater`).
+
+**The remap covered only the five ids in `{2,3,6,8,9}`. Types 7 and `0x0F` were
+never touched** — their blocks are byte-identical in both binaries. Type 7 is the
+create-world name validation pair (`hudworldexists`, `hudnoworldname`); type `0x0F`
+is the VR-mode notice pair (`hudvrdirect`, `hudvrerror`), which shares one emit
+tail with a silent skip path gated on `[conn+0x42E]`.
+
 ### The window constant, `0x51DA48`
 
 `add ecx, 0x4E20` became `add ecx, 0xEA60` — **20000 to 60000**. A bounded loop

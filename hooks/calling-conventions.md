@@ -44,17 +44,28 @@ call base+0x46E9C0
 ### `0x46B6E0` show a message box
 
 - `this` is expected in `EBX`, not `ECX`
-- Stack: `(key=ecx, buf, flag, type)` — **four** stack slots, though Ghidra's body
-  keeps only two parameters and never mentions the fourth
-- The `type` immediate is the fourth slot. It is passed down towards
-  `FUN_004e8cc0` and is never read inside `0x46B6E0` itself, which is why it
-  survives as an immediate and why the patch could rewrite it at seven sites.
+- Stack: `param_1` = the text (a raw buffer, or the format string returned by the
+  `0x56C2F0` lookup), `param_2` = the box-style flag, and **one further stack
+  slot carrying the type immediate**, which the body never reads. An earlier note
+  here said "four stack slots" and called the type the fourth; that counted the
+  registry-table push that belongs to the `0x56C2F0` call, not to this one. At
+  lookup sites the pushes are `type, flag, table` before `call 0x56C2F0`, then
+  `push rax` before `call 0x46B6E0`, so only `rax` and `flag` are this call's
+  arguments beyond the immediate.
+- The `type` immediate is passed down towards `FUN_004e8cc0` and is never read
+  inside `0x46B6E0` itself, which is why it survives as an immediate and why the
+  patch could rewrite it at seven sites.
 
-The caller idiom is `push <type>; push 0; push <buf>; mov esi,<keylen>;
-mov ecx,<key>; call 0x56C2F0; push rax; call 0x46B6E0`. `flag` selects the box
-style (0 → small, 1 → large).
+Two caller idioms, verified byte-for-byte against the patched binary and its
+unpatched twin:
 
-**The message-type table.** Types seen across all 22 emit sites:
+```
+lookup site:  push <type>; push <flag>; push <table>; mov esi,<keylen>
+              mov ecx,<key VA>; call 0x56C2F0; push rax; call 0x46B6E0
+raw-buf site: push <type>; push <flag>; push <buf>; call 0x46B6E0
+```
+
+**The message-type table.** Types across all 25 original emit sites:
 
 | Type | Flag | Meaning |
 |---|---|---|
@@ -63,13 +74,25 @@ style (0 → small, 1 → large).
 | `3` | 0 | authenticated variant of the tick name line — **remapped to `0x0A`** |
 | `5` | 0 | graphics/settings-applied notice |
 | `6` | 1 | prominent confirm box, e.g. world deletion — **remapped to `0x0A`** |
+| `7` | 0 | create-world name validation — `hudworldexists` "World name already exists" and `hudnoworldname` "No world name entered" |
 | `8` | 0 | connect-screen error family (`hudenteraddr`, `hudfavexists`, `hudnoresolve`) — **remapped to `0x0A`** |
 | `9` | 0 | direct-connect failure — **remapped to `0x0A`** |
-| `0x0A` | 0 | post-patch catch-all that absorbed 3, 6, 8 and 9 |
-| `0x0B` | 0 | new-world name field empty |
+| `0x0A` | 0 | post-patch catch-all that absorbed 3, 6, 8 and 9; also the unchanged favourite messages `hudfavexists` / `hudfavadded` |
+| `0x0B` | 0 | password field empty (`hudpwdnoblank`) — not a world-name message as an earlier note said |
 | `0x0C` | 1 | big box: sign-in failure |
 | `0x0D` | 0 | fatal "Model %s is missing or corrupt" — aborts the tick |
 | `0x0E` | 1 | big box: direct-connect reply result 3 |
+| `0x0F` | 0 | VR/video-mode notice pair — `hudvrdirect` and `hudvrerror`, on the connect screen's video-apply path |
+
+Types 7 and `0x0F` are inferred groupings: the type immediate is never consumed
+by the emitter's body, so their semantics come from caller context and message
+family. Neither was touched by the patch — the blocks are byte-identical in both
+binaries, so the type-7 and type-15 emitters were not part of the
+`{2,3,6,8,9} → 0x0A` neutralisation.
+
+The site-5 emitter is a **shared tail with a silent skip path**: after a failed
+VR launch, when the byte at `[conn+0x42E]` is set the code jumps past the call
+entirely and no message is posted at all.
 
 ### `0x56C2F0` format-string registry lookup
 
