@@ -460,18 +460,47 @@ entry at all:
 | `0x2F` (47) | `metaldetail` | no |
 | `0xFA` (250) | — | no default name; the catalogue's fixed init stops at index 55 |
 
-**Read that table with the caveat attached.** The catalogue index and the block
-id are *inferred* to be the same number. What is proven is that the `0x34`
-record holds no name, that the `0x1E` definition record is an id plus packed
-face-material words in the catalogue's range, and that the client catalogue is
-the only name table in the binary. What is **not** proven is any code that
-performs the `id → catalogue[id]` lookup. Do not treat the mapping as verified
-until that lookup is found.
+**Read that table with the caveat attached — and the caveat is now stronger
+than "unproven".**
 
-**The six material classes are not named anywhere.** No code or string names a
-class for layers 0 to 5. The only generic category strings are `buildmat`
-("Building material") and `unknownmat` ("Unknown material"). A replacement
-server must pick its own class names.
+**No reader of the catalogue exists in either decompiled binary.** The catalogue
+vector at `ClientGUI + 0x6E0` (begin/end/cap at `+0x1B8/+0x1B9/+0x1BA`) is
+written by exactly two functions — the ClientGUI constructor's zero-init and
+`FUN_00463B60`'s fill — and read by nothing. An exhaustive pass over both dumps
+found no index read, no byte-offset read, no `strcmp` against any catalogue key,
+and no vtable-mediated accessor. It also has **no server-side mirror at all**:
+
+- the byte offsets `0x6e0`/`0x6e4`/`0x6e8` — **zero matches in either dump**;
+- every `* 0x18` client hit is a mesh or light buffer (`+0x19c`,
+  `+0x8e204/+0x91204`, `+0xd1a38/+0xd4a38`), never `+0x6E0`;
+- the block-definition readers (`0x4016B0`, `0x401910`) hand raw `u16` material
+  indices to the engine object (`DAT_00683a98`, slot `0x164`), not to the GUI;
+- the mesher cluster (`0x409CF0`, `0x40AE10`/`0x40AF60`, `0x41A570`, `0x41C540`,
+  `0x427360`) never touches it.
+
+So the `id → catalogue[id]` equation is **inferred and contradicted**. Where the
+code does map one of the six ids to a material index, it is not the identity:
+definition entry 25 for `0x33` consumes keys **52 `sandside`** and **46
+`metaldetail`**, not `51 lumpy`; the `0x1A`/`0x1B` entries (indices 10 and 11)
+consume key **0 `stone`**, not `26 snowside`/`27 trim`.
+
+The catalogue is also not the source of truth: `FUN_00463B60` pre-sizes the
+vector to 56 and writes its defaults only into slots a data file has not already
+filled, and it fills a sibling `alpha/*` texture-name vector at `ClientGUI +
+0x70C` — the whole family is a **GUI texture-name table**, file-driven, with the
+56-key list as the fallback. Residual risk, documented rather than closed: a
+reader could live in an undecompiled module (`Pangenesis.dll`, `PanLib.dll`,
+`OpenAL32.dll`) or behind the `ClientGUI + 0x138` resource object's virtual
+methods.
+
+**And the definition table does not fill the gap.** Of the six ids only three
+have entries at all — `0x33` (index 25, sandside + metaldetail), `0x1B` (11) and
+`0x1A` (10), the last two being bare `stone` stubs. `1`, `6` and `0x34` have no
+definition entry whatsoever. So the six classes stay unnamed in shippable
+strings; only `dirt` (`strings.xml:4`) and `sand` (`strings.xml:6`) have display
+text. The only `trim`-shaped string in the whole file is `dialogue22` "Your beard
+could use a trim." A replacement server must pick its own class names for the six
+layers.
 
 Layer 3, `0x1B`, is the same block type the decoration pass keys on, which
 confirms the two passes are reading one consistent block registry.
