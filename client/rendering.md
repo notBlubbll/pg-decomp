@@ -53,23 +53,85 @@ server's top-Y bounds of `0x84C`/`0x84D` — 2125 fits comfortably inside 4096.
 
 ## The mesher emits runs, not vertices
 
-No code on the mesh path sets a vertex Y from geometry. The mesher's output is
-per-face **run tables**: four faces of 5-byte records `{face, u, v, w, extra}`,
-with `u` based at `0x10` and `w` at `0x40` — a 16-by-64 face texture space, whose
-default full-face run is `0x200010`.
+**Confirmed on the terrain path, with the record shape corrected.** The mesher
+`0x41C540` emits classified entry nodes plus per-face **run tables**, not GPU
+vertices. Inside its own body, per classified entry, it calls face-set init
+`0x409CF0` and then runs a hard four-iteration loop of read/insert pairs against
+per-face counts at `ctx+0x40..0x43`.
 
-The actual vertex stream is assembled at draw time. `0x52D080` binds two float
-attributes plus one byte attribute with a stride of `0x14` — position and UV floats
-plus a packed light byte. Nothing computes a Y float there either; the only float
-math near a coordinate on this path is the light-direction centring.
+A run record is **5 bytes** `{u32 packed coordinates, u8 count-ish}`, indexed by
+`(count & 0xFF) * 5` into the selected per-face vector. The face is **not stored
+in the record** — it is implicit in which per-face vector the record lives in,
+selected through `ctx+0x30 + face*4`. The `+0x40` byte array holds per-face run
+counts, not geometry. Face-set init writes four 10-byte default slots of
+`{u8 faceId, u32 0x200010}` with count 1.
 
-**`0x52D080` is a thin GL binding wrapper, not a vertex builder.** It is three
-`glVertexAttribPointer` calls (resolved from `wglGetProcAddress
-("glVertexAttribPointerARB")`) pointing at one interleaved 20-byte vertex, and
-the `0x428`/`0x42c`/`0x444` operands are VBO names rather than data. The matching
-upload is `GL_ARRAY_BUFFER`/`GL_STATIC_DRAW`, but the enclosing function
-`0x49D5B0` is a **HUD renderer**, not terrain: it reads a
-`param_2 * 7 + 0x1E0` record and does menu layout.
+The bases are real: the greedy merge test in `0x405AA0` compares run coordinate
+halves against **`0x10`** and **`0x40`**, and the default full-face run `0x200010`
+is exactly `lo16 = 0x0010`, `hi16 = 0x0020` in that basis. An earlier note here
+described the record as `{face, u, v, w, extra}` with the face stored in it; that
+was wrong on both counts.
+
+### The GL side is a vtable cluster, which is why nothing has callers
+
+An earlier version of this page called the object fields `+0x428`/`+0x42c`/`+0x444`
+"VBO names". **They are shader attribute locations**, cached by the shader-init
+function `0x52AE20` from `glGetAttribLocationARB` — `"vertex"` → `+0x428`,
+`"texCoord"` → `+0x42c`, `"normal"` → `+0x430`, `"colorBase"` → `+0x434`,
+`"alphaBase"` → `+0x438`, `"colorLight"` → `+0x43c`, `"boneWeight"` → `+0x440`,
+`"textureID"` → `+0x444`, `"materialID"` → `+0x448`, `"boneID"` → `+0x44c`. The
+owner is the render-device/shader wrapper: program handles at `+0x41c`/`+0x420`,
+uniform locations from `+0x450`, state flags at `+0x168`.
+
+The whole upload/bind/draw surface — `0x52CC20`, `0x52CCB0`, `0x52CD40`,
+`0x52CDD0`, `0x52CE80`, `0x52CFF0`, `0x52D030`, `0x52D080` and siblings — has
+**zero direct calls, jumps or pointer references anywhere in the image**. That was
+read as "no callers" for several passes. The missing link is a table of their
+addresses held consecutively in `.rdata` at VA **`0x661E2C`**, installed as an
+object vtable by `mov [reg], 0x661E2C` at two initialiser prologues. The slot map:
+
+| Slot | Function | Role |
+|---|---|---|
+| `+0x104` | `0x52CD40` | `glBufferData`, stride `0x14` |
+| `+0x108` | `0x52CCB0` | stride `0x30` |
+| `+0x10C` | `0x52CC20` | stride `0x2C` |
+| `+0x110` | `0x52CDD0` | element array buffer, `u16` indices |
+| `+0x114` | `0x52CE60` | buffer-delete passthrough |
+| `+0x118` | `0x52CE80` | variable-stride binder |
+| `+0x11C` | `0x52CFF0` | `drawArrays` wrapper |
+| `+0x120` | `0x52D030` | `drawElements` wrapper |
+| `+0x124` | `0x52D080` | stride-`0x14` binder |
+
+The map is self-consistent: `0x52CFF0` internally vcalls `+0x118` before
+`glDrawArrays`, and `0x52D030` binds the element buffer then vcalls `+0x6c` before
+`glDrawElements`. Three interleaved vertex formats exist — `0x14` (two variants:
+`float2 pos, float2 uv, u8 light` and `float3 pos, float2 uv`), `0x2C` and `0x30`
+(the full layout with normalised ubyte colour, alpha, texture/material/bone ids).
+
+**One attribution from this page is withdrawn:** the claim that the `0x14`
+upload's enclosing function was `0x49D5B0`, a HUD renderer doing menu layout.
+That upload site sits inside the wrapper `0x52CD40` itself; nothing links
+`0x49D5B0` to it. It should be dropped from the terrain story entirely.
+
+### Which chunk list feeds the mesh build
+
+Two structures, two phases of the same function:
+
+- **`chunk+0x18` is the sorted input index.** The mesher's first loop iterates it
+  by index, bounded by the entry count. It is the sort artifact of `0x427360`
+  (ctor-time sort by 12-bit id, also binary-searched for layer ±1 adjacency). Its
+  purpose is ordered access to tile entries for classification and neighbour tests.
+- **`chunk+0x34`/`+0x38` is the head and count of the classified-entry list** —
+  the output. Nodes are **0x54 bytes**, filled by `0x42F2E0`: blob byte at `+0x00`,
+  `u16` 12-bit id at `+0x02`, `u16` neighbour/extended id at `+0x04`, a `u16`
+  Y-window pair at `+0x0A`/`+0x0C`, shaded/light bytes at `+0x44..+0x49`, flag
+  bytes at `+0x4C`/`+0x4F`. They are appended by `FUN_004113C0`, and the mesher's
+  **second loop iterates this list**, filtering nodes against the build context's
+  Y window and relinking survivors.
+
+So the vertex/face-build phase consumes `chunk+0x34`/`+0x38`; `chunk+0x18` is
+purely the sorted input. The region pass `0x41B830` builds its own throwaway list
+the same way while walking `chunk+0x18` — same two-phase pattern, separate output.
 
 A server never sends an id-to-Y scale. The 12-bit id is a block type selector;
 the only Y information that crosses the wire is the packed-Y bounds written as
@@ -104,13 +166,22 @@ The rejected alternatives are worth recording too: `1/16 unit per id` would put
 2125 at Y≈133 and make the `<0x1000` clamps meaningless, and a packed `id*16`
 split is contradicted by the direct `id − 0.9` conversion.
 
-Note also that the sibling VBO uploads use strides `0x14`, `0x2c` and `0x30` —
-three different interleaved vertex formats for three different renderers — so the
-"16-by-64 face texture space" above may belong to a HUD run table rather than the
-terrain mesher, and should be treated as unconfirmed until the correct mesher
-entry point is identified.
-terrain mesher, and should be treated as unconfirmed until the correct mesher
-entry point is identified.
+### Still open
+
+The function that fills the terrain's per-chunk vertex array and invokes device
+slots `+0x104`/`+0x11C`/`+0x120` is **not yet pinned**. Ruled out along the way:
+the packet dispatcher around `:214723-215371` (its `+0x104`/`+0x120` vcalls belong
+to other classes' vtables), the binders (binding only), and all four confirmed
+call sites of the quad-expansion routine `0x40E4E0` — those turned out to be view-
+centred weather, a ground patch under `GL_POLYGON_OFFSET_FILL`, and the sky/sun-disc
+passes, not chunk terrain.
+
+The cheap next probe is to locate the writer of the global device pointer
+`DAT_006839a8`, enumerate `+0x104`/`+0x11C`/`+0x120` vcall sites whose enclosing
+function also touches `chunk+0x34` nodes or reads the entry-node shading bytes at
+`+0x44..+0x49`, and check whether the `0x40xxxx` mesher-support cluster (which
+likewise has no direct callers, e.g. `0x405AA0`) is reached through a second
+vtable table the same way `0x661E2C` explains the GL side.
 
 ## The function cluster
 
