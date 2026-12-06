@@ -214,19 +214,36 @@ else if (*(char *)((int)piVar17 + 0x4e) == '\0') {
 ```
 
 The player constructor clears both bytes at `+0x25`
-(`*(undefined2 *)(param_2 + 0x25) = 0;`). **Channel `0x07` is unreachable in
-normal play, and that is now confirmed rather than assumed.**
+(`*(undefined2 *)(param_2 + 0x25) = 0;`, inside `FUN_004A8B40`, whose
+`Player::vftable` store is the identification). **Channel `0x07` is unreachable in
+normal play, and that is now an exhaustive enumeration rather than an absence of
+evidence.**
 
-The writers of a non-zero `+0x25` are `FUN_00495530`, reachable only through
-`FUN_004967E0`, which is `Monster::vftable + 0xB8` — so they run on a *monster*,
-not on a player. `0x495530` itself has zero data references. The other candidates,
-`FUN_004AF590`, `FUN_00447BB0` and `FUN_00447C90`, sit in foreign vtables at
-`0x52A14C` and `0x526978`/`0x526994`, outside the Player vtable range
-`0x529DCC`..`0x529F38`.
+**The full census.** A store-form sweep for any assignment targeting `+ 0x25)`
+finds 29 sites, and reading each one's actual code assigns them all to something
+other than the Player:
 
-So a moving player is always sent on `0x06`, never `0x07`.
+| Site | Object | What it is |
+|---|---|---|
+| S:109417 | Monster ctor | identified by its neighbours: a 10 × 12-byte trail ring at `+0x108`, `[0x60] = -1` as the ring head at `+0x180`, the `+0x186` tick divider, and the nine flag bytes spaced 7 apart |
+| S:110717 / 110722 / 110959 / 111307 / 111315 | Monster AI | co-write the Monster state bytes `+0x7E`/`+0x7F`, call the raycast probe `FUN_00496FD0`, query `vt+0x50` radius and `vt+0x12C`; one branch also writes launch velocity. The `= 2` write is gated by `rand() % 5 == 0` |
+| S:55582…55606 (`FUN_00447BB0`) | foreign class | a `+0x1C` state setter mapping `param_2` 1..5 to states {4,3,1,2,5}, each writing `+0x20 = 0` |
+| S:55653–55654 (`FUN_00447C90`) | foreign class | the paired clearer; toggles `+0x26`, zeroes `+0x24` |
+| S:130118–130120 | not a Player | the object with u16 ids at `+0x20`/`+0x22` and mirror booleans at `+0x24`/`+0x25` |
+| S:88532 | unrelated | address-taking only, no store |
+| S:214518–214874 | array walk | indexed counters, not fields |
+| S:125040 | **Player** | the constructor clear — the only Player-side site, and it sets 0 |
 
-Both links are marked unverified until those two writes are found.
+The foreign pair sits in vtables at `0x52A14C` and `0x526978`/`0x526994`, outside
+the Player vtable range `0x529DCC`..`0x529F38`. `FUN_00495530` and `FUN_004967E0`
+are Monster-only by construction.
+
+So a moving player is always sent on `0x06`, never `0x07`. The reader takes its
+`== '\0'` branch every time.
+
+One residual risk, stated rather than hidden: a `+0x25` store folded into an
+inlined or register-renamed access would not match a textual store sweep. This
+census covers store forms present in the dump, not machine code.
 
 ## Server timing
 
