@@ -667,12 +667,43 @@ sequence-tracked, window-stored and acknowledged — and their payload bytes are
 nothing. The dispatcher's switch plainly contains cases for those opcodes, including block
 placement, chat and inventory, but the receive path cannot reach them.
 
-Two readings remain and cannot be separated without evidence this repo does not have:
+### Cross-artifact check: the patch is not the cause, and no other shipped build dispatches either
 
-- a second entry path exists outside this binary or outside the decompiled modules — for
-  instance the integrated client-plus-listen-server build, which is a different artifact; or
-- the stock dedicated server genuinely does not process those opcodes, which would contradict the
-  assumption behind every inbound field map on this page.
+The two readings above were settled by comparing every shipped artifact rather than reasoning
+about them. Three binaries were scanned for the installer pattern (`mov dword ptr [reg+0x5434],
+imm32`) and their resulting callback tables read:
+
+| Artifact | MD5 (first 16) | Installer sites | Callback table | Slot 0 | Slot 1 |
+|---|---|---|---|---|---|
+| Original, from `pangenesisserver.zip` | `8A13934B1F70A9BC` | `0x49CE8C`, `0x49CE9D`, `0x49D393` | `0x529AC0` | `0x49E0F0` | `0x49F3A0` |
+| Patched, `GAME\` | `85A165A2895381C7` | identical | `0x529AC0` | `0x49E0F0` | `0x49F3A0` |
+| Integrated client+listen build | `9674BA0465637E6B` | six sites, three distinct tables | `0x660030`, `0x660C40` | `0x51B5D0` | **`0x51C880`** |
+
+Three conclusions follow.
+
+**The patch did not break this.** The original and patched dedicated servers differ by exactly
+292 bytes, and none of those bytes is in the installer, the callback table or either slot target —
+all three artifacts report identical slot pairs at identical addresses.
+
+**No other shipped artifact supplies a dispatching slot 1.** The integrated build's callback table
+uses the same two-slot shape, and its slot-1 target `0x51C880` is the *client twin* of
+`FUN_0049F3A0` — byte-identical window bookkeeping, already documented on the client side. So the
+"second entry path lives in another artifact" reading is not supported by anything shipped here.
+
+**What remains is therefore the second reading:** in these binaries the receive pump routes
+opcodes `>= 0x80` to sequence tracking and acknowledgement only. That is a property of the
+shipped server, not of the patch and not of a missing module.
+
+One incidental correction falls out of the scan. A sibling callback table at `0x526AC0` is filled
+entirely with `0x501C01`, and the same value occupies slots `+0xE8`, `+0xEC` and `+0xF0` of the
+server vtable. A routine used as blanket filler in two unrelated tables cannot be the
+purpose-built area-data broadcaster an earlier note attributed to `+0xE8`; that attribution should
+be treated as void until re-established. `0x501C01` itself is not characterised here.
+
+A caution on method, since it nearly produced a false claim: disassembling a fixed 220-byte window
+from a function start runs past the end of small functions. `FUN_0049F3A0` is 171 bytes and ends
+at `0x49F44B`, so a `call edx` at `0x49F46D` visible in that window belongs to the *following*
+function, not to it. Function sizes must come from the decompiler header, not from the window.
 
 **What does not change:** the field maps describe real code and the real wire format, so they
 remain the specification an emulator must implement. What changes is the claim that the shipped
