@@ -76,14 +76,39 @@ the only Y information that crosses the wire is the packed-Y bounds written as
 `0x84C`/`0x84D` u16 header slots, which land in the chunk's own header rather
 than a vertex.
 
-**The exact id-to-world-Y scale is unverified.** The wire format carries no
-per-vertex coordinates, so Y has to be reconstructed at draw time from the id and
-the chunk or region origin. The only world-space scale seen is the 64-block chunk
-grid, `region + 0x40..+0x4C` against `chunkX * 0x40`.
+**The scale is now known: 1 world unit per 12-bit id, and the Y of a tile is
+`(float)id − 0.9`.** The mesher is `0x41C540` (per-chunk, 4494 bytes), the
+function the function-cluster table below already listed. Its position triples
+come from `0x42F0B0`, reached via `0x41E570`/`0x41E890`/`0x41C410`, which reads
+a 6-byte tail record and converts its 12-bit id with a bare integer-to-float
+conversion — no `*16`, no `*0x10`, no `/16`:
+
+```
+worldX = chunkX * 0x40 + 0x20 + fx
+worldY = (float)(12-bit id) − 0.9
+worldZ = chunkZ * 0x40 + 0x20 + fz
+```
+
+The chunk origin fields are `chunk+0x00` (X) and `chunk+0x04` (Z), each as
+`chunk * 0x40 + 0x20` — 64 blocks per chunk plus half a chunk. The in-face
+horizontal offset `fx`/`fz` comes from the tail record's bytes 2 and 3 through
+`0x42FE70`, as `(val * 2 − 0x3F) / 2`, i.e. centred on 32. The 12-bit packing is
+the tail packing `((byte[2] & 0xF0) << 4) | byte[1]`, the same shape the tile
+entries use.
+
+The scale is corroborated three ways. Every consumer clamps the id with
+`< 0x1000`, which only makes sense for a 12-bit vertical space; the server's top
+Y of 2125 fits inside 4095 with room to spare; and the region's u16 layer window
+at `region+0x2/+0x4` compares raw ids against tile ids with no scaling anywhere.
+The rejected alternatives are worth recording too: `1/16 unit per id` would put
+2125 at Y≈133 and make the `<0x1000` clamps meaningless, and a packed `id*16`
+split is contradicted by the direct `id − 0.9` conversion.
 
 Note also that the sibling VBO uploads use strides `0x14`, `0x2c` and `0x30` —
 three different interleaved vertex formats for three different renderers — so the
 "16-by-64 face texture space" above may belong to a HUD run table rather than the
+terrain mesher, and should be treated as unconfirmed until the correct mesher
+entry point is identified.
 terrain mesher, and should be treated as unconfirmed until the correct mesher
 entry point is identified.
 
