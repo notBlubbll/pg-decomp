@@ -705,6 +705,21 @@ uses the same two-slot shape, and its slot-1 target `0x51C880` is the *client tw
 `FUN_0049F3A0` — byte-identical window bookkeeping, already documented on the client side. So the
 "second entry path lives in another artifact" reading is not supported by anything shipped here.
 
+That twin claim is now proved rather than assumed. A direct byte comparison of the two handlers,
+171 bytes each:
+
+```
+0x49F3A0 (dedicated)  vs  0x51C880 (integrated):  167 / 171 bytes identical
+differing offsets: 105, 160, 161, 162
+```
+
+The four differing bytes are exactly the two internal call targets — the drop vcall loads
+`[edx+0x184]` instead of `[edx+0x17C]` (the hybrid's object has a different vtable slot), and the
+ack-queue call targets `0x52E3B0` instead of `0x4A6C30` — and nothing else. The peer-table walk,
+the 6-bit counter increment at `+0x27D0`, the limit compare at `+0x2790` and the ack-window store
+at `+0x790` are identical. Disassembling the integrated handler in full confirms it contains no
+dispatch call and no jump into the dispatcher, exactly as in the dedicated build.
+
 **What remains is therefore the second reading:** in these binaries the receive pump routes
 opcodes `>= 0x80` to sequence tracking and acknowledgement only. That is a property of the
 shipped server, not of the patch and not of a missing module.
