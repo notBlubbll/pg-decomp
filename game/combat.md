@@ -415,6 +415,39 @@ The counter survives save and load because it lives inside the per-class state b
 written and read by vtable `+0x24` (`0x47AE90`, shared by `Quest::vftable` and
 `MainQuest::vftable`).
 
+### What survives a restart
+
+Partially — and the gaps are specific enough to matter.
+
+Stored per quest: the id at `+0x14`, the two constructor dwords `+0x18`/`+0x1C`, the
+**stage counter `+0x24`**, the deadline `+0x28`, the four latch bytes `+0x2C..+0x2F`, the
+name, and the spawned-object vector contents. Each subclass prepends its own fields and
+chains into the shared base, which adds 45 bytes per tracked object.
+
+Lost:
+
+| Field | Why |
+|---|---|
+| `+0x20` timed/armed flag | never written by the loader. It *reads* the field to decide whether to re-arm the deadline, then leaves whatever the constructor put there — a class constant, not the pre-shutdown value |
+| `+0x21` finished, `+0x22` result | never written. Completion is expressed by **omission**: finished quests are excluded from the saved list entirely, so a reloaded world has no memory they existed |
+| `+0x30..+0x4F` four `{int,int}` pairs | reset to the constructor's `(-1,-1)` sentinels — these are the dialogue re-arm latches used by stages 11–13 |
+| `+0x50` predicate-flip bit | always 0 after load |
+| `+0x78` timeout counter | not stored, so **every reloaded quest gets a fresh 300-evaluation budget** — the time limit effectively resets on restart |
+| reward-record enable flags | always 0; harmless, since rewards are paid during evaluation rather than collection |
+| name bytes `+0x70..+0x73` | only 16 of 17 buffer bytes are stored and `+0x70` is force-zeroed, so names up to 15 characters round-trip exactly |
+| **MainQuest `+0xA8..+0xC7`** | MainQuest uses the base blob with no private prefix, so none of its own state is stored: the stage-10 target floats, the done flag, and the tracked point behind the ±320/±256 and ±172/±108 position gates all return to constructor defaults |
+| RockThrowQuest `+0xA8..+0xB1` | only `+0xB2..+0xB6` are stored, so a reloaded rock-throw quest loses its target id list while keeping its hit counter |
+
+World-level too: the completion bits at `world + 0x4D0 + (id>>5)*4` and `world + 0x8D0 +
+id*4` appear nowhere in the container payload map, so they are not persisted either.
+
+**Net effect:** a restarted world keeps its narrative *stage* but loses spatial gating and
+completion history. A player mid-way through a proximity-gated beat finds the gate coordinates
+back at their constructor values.
+
+One correction carried forward: an earlier note here said the save loader stamps `+0x20 = 1`
+on loaded quests. No such store exists in the loader — it reads the field and writes nothing.
+
 **`0x47A830` is the quest advance function.** It contains **no per-class
 switch**. Everything class-specific is delegated to one virtual call,
 `vtable +0x28` on the quest object, which is the per-class advance predicate. The

@@ -21,6 +21,9 @@ A loader accepts a file when it reads 40 bytes, the magic is `KL`, the size is
 non-zero, and the digest matches. The version word is not checked, except that
 the player loader uses it for a migration.
 
+This frame has been verified against **all fourteen shipped save files**, not just the
+samples quoted below — magic, size field and MD5 all agree on every one.
+
 ## The digest
 
 The two functions at `0x478750` and `0x478810` are **not a cipher and its
@@ -209,6 +212,23 @@ big-endian extra size and that many extra bytes:
 | 17 | 4 | tile size, big-endian |
 | 21 | tile size | tile bytes |
 
+**The extra bytes are entity records, and they are now decoded.** They were previously
+left opaque. Each one is framed as `[u16 type][u32 length][mode-0 serialiser body][u8 sub-count][3 × sub-count bytes]`,
+and the writer gates on the object's dead flag being clear *and* its vtable slot `+0xC`
+returning non-zero. On disk they live at `chunk + 0x1D7C`.
+
+A census of the twelve shipped region files found **182 such records across 47 chunks**:
+Monster ×140, an unnamed type `0x32` ×40, one CrashSite and one PomesorZone. There were
+**zero dropped items, containers or fixtures**, which matches the code paths — those classes
+are deliberately not persisted. `GrappleTarget` is excluded outright because its vtable slot
+returns 0. So in practice the only persistent entities in a shipped world are monsters and
+whatever the `0x32` class is.
+
+Note also that wire sizes hide larger in-memory elements: the 10-byte global records sit on a
+12-byte stride and the 47-byte ones on 72. A replacement server that allocates wire-sized
+records will parse correctly but must still know the real stride when it holds objects in
+memory.
+
 The sample `x0z0.klw` first chunk at payload+5 carries coords 0,0, flag 1,
 chunk id `0x0000025d`, the u16 `0x003f`, four u16s `{0,0,0,0xffff}` and a tile
 size of `0x2b8e`.
@@ -250,6 +270,19 @@ Verified byte-for-byte against the sample: payload+0 is `ae 98 0a 00`, count B
 is 1 and that record is `{80, 96, 0x0854, 0, 0, ""}`, the list count is 1, the
 bucket total is 0, and the entity list count is 1 with a type-0 entity whose
 83 bytes end with the NUL-terminated name `stranger` at payload+0x92.
+
+**Loading is an atomic replace, not a merge.** The read path tears everything down
+before it refills: it resets the end pointers of the two vectors at `world + 0x4B0`
+and `+0x4C0`, frees every node of the `+0x3C0` list, walks all sixteen `+0x3CC`
+buckets freeing each element, and finally frees and unlinks **every** quest on the
+list at `world + 0x4A4`. So a file that loads cleanly wipes the live world's quests,
+buckets and lists first — an emulator that merges instead will diverge the moment a
+quest exists in both.
+
+That last step matters for story state, because only part of a quest survives the round
+trip. See [`combat.md`](combat.md) under "What survives a restart": the spine stage counter
+is stored, but completion history, per-quest timeouts and every MainQuest-private gate are
+not.
 
 ## bp and pa files
 
