@@ -166,22 +166,46 @@ The rejected alternatives are worth recording too: `1/16 unit per id` would put
 2125 at Y≈133 and make the `<0x1000` clamps meaningless, and a packed `id*16`
 split is contradicted by the direct `id − 0.9` conversion.
 
-### Still open
+### The upload chain is pinned — and it is not terrain
 
-The function that fills the terrain's per-chunk vertex array and invokes device
-slots `+0x104`/`+0x11C`/`+0x120` is **not yet pinned**. Ruled out along the way:
-the packet dispatcher around `:214723-215371` (its `+0x104`/`+0x120` vcalls belong
-to other classes' vtables), the binders (binding only), and all four confirmed
-call sites of the quad-expansion routine `0x40E4E0` — those turned out to be view-
-centred weather, a ground patch under `GL_POLYGON_OFFSET_FILL`, and the sky/sun-disc
-passes, not chunk terrain.
+The probe was run, and the literal device-slot chain it targeted has been traced end to end:
 
-The cheap next probe is to locate the writer of the global device pointer
-`DAT_006839a8`, enumerate `+0x104`/`+0x11C`/`+0x120` vcall sites whose enclosing
-function also touches `chunk+0x34` nodes or reads the entry-node shading bytes at
-`+0x44..+0x49`, and check whether the `0x40xxxx` mesher-support cluster (which
-likewise has no direct callers, e.g. `0x405AA0`) is reached through a second
-vtable table the same way `0x661E2C` explains the GL side.
+| Stage | Function | Slot |
+|---|---|---|
+| fill | `0x562590` | — |
+| upload | `0x562DF0` | `+0x104` (stride `0x14`) |
+| draw | `0x562EA0` | `+0x11C` / `+0x120` |
+
+driven by `0x44E4B0` through `Client::+0x78`. **Its geometry is a 300-bin angular
+sky/horizon ring band, not chunk terrain.** That confirms an earlier elimination from
+the mesher pass, which had identified `0x562590` as 300 vertices of `0x14`-byte records
+and dismissed it as sky — the chain is now pinned rather than merely suspected, and
+the stride-`0x14` format belongs to the sky renderer.
+
+### The terrain candidate
+
+The narrowed terrain-side path is a per-frame scatter pipeline:
+
+```
+0x447AB0  (Client::+0x44)  ->  0x5B3290  ->  0x5A91B0
+```
+
+which uploads **chunk-window meshes in stride-`0x2C` format** through renderer slot
+**`+0x10C`** — not the `0x14`/`+0x104` chain above. That is consistent with the
+device exposing three interleaved formats for three different renderers, and it puts
+terrain on the `0x2C` variant (position, UV, then normalised ubyte colour triples).
+
+What is still open, stated plainly:
+
+- The scatter pipeline is a **candidate**, not a confirmed consumer. Its link to the
+  mesher's `chunk+0x34` classified-entry nodes has not been read through.
+- The **item-registry class** is the last unresolved question on this path.
+- Slot `+0x108` (stride `0x30`) still has no attributed renderer.
+
+Also still open from the same pass: whether the `0x40xxxx` mesher-support cluster —
+`0x405AA0`, `0x409CF0`, `0x40AE10`, `0x40AF60`, several of which have no direct
+callers — is reached through a second vtable table the way `0x661E2C` explains the GL
+family.
 
 ## The function cluster
 
