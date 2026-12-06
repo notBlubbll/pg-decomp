@@ -156,8 +156,8 @@ published name rather than a guess:
 
 Still genuinely open, and stated as such rather than guessed:
 
-- `0xA2`/`0x9B`: the stat at `player + 0x148` is only ever reached through a virtual setter, so
-  its game meaning is not recoverable from these dumps.
+- The stat behind `0x9B`'s dword is range-checked to 250000..590000 and mirrored raw to the session
+  object, but its game meaning is not named. (`0xA2`'s stat **is** now identified — health.)
 - `0x26` MovingPlatform: which getter float feeds which wire slot.
 - `0xBB`: the argument to the client's single handler call, lost in the decompilation.
 - The `0xA5` blob-offset asymmetry (server copies to 17, clients read 20) is documented but its
@@ -165,8 +165,11 @@ Still genuinely open, and stated as such rather than guessed:
 - `0xB9`'s action gate lives behind a target whose address could not be resolved from `.rdata`, so
   "action < 4 selects a four-entry table" is recorded as reported, not verified.
 - `0xBD`'s routing: the page says it never reaches the dispatcher, yet its handler body sits inside
-  `FUN_0049E0F0`'s span with the other 29 handlers. Either the reliable path jumps into the same
-  switch or one statement is wrong; untraced. Its inertness is certain regardless.
+  `FUN_0049E0F0`'s span with the other 29 handlers, and raw disassembly of the reliable callback shows
+  no dispatch call at all. Untraced; its inertness is certain regardless.
+- Two validator/builder size mismatches are documented rather than explained: `0x9A` (validator 22,
+  builder emits 21) and `0xA9` (validator 6, builder emits 5). Match the validator when sending.
+- `0x8D`'s key/tag/gap fields are structurally decoded but their semantics are not assigned.
 
 **Closed since the first audit.** `0x9E`'s two record kinds are named (0 = `BlueprintMetadata`,
 1 = `PatternMetadata`, both proven by class-id getter stubs in each binary); `0xA5`'s axes are

@@ -124,8 +124,25 @@ The server function that builds each of these packets is listed in
 | `0x80` | 504 max | ChunkData, first fragment | see [chunks.md](chunks.md) |
 | `0x81` | 496 max | ChunkData, continuation | `[81][7 bytes][data]`, no fragment-size field; see [chunks.md](chunks.md) |
 | `0x96` | 16 | PositionNotice | `[96][00][seq:u16][newX:i32][newZ:i32][flag:u8][yaw:u8][2 pad]` |
-| `0x9A` | 22 | WorldRegionData | `[9A][3 bytes][index:u8][3 bytes][u32][u32][u32][u16]` |
-| `0xA2` | 6 | PlayerStatChange | `[A2][00][seq:u16][value:u16]` from `player + 0x58` |
+| `0x9A` | 22 (21 emitted) | JoinPlayerInfo | `[9A][00][seq:u16][slot:u8][name:16]` |
+
+`0x9A` was listed as "WorldRegionData". It is the **join player-info** packet: a slot byte gated
+below `0x40`, then a 16-byte name taken from the stride-`0x11` name array. It goes to the *other*
+slots, and the client stores it at `ctx + slot*0x11 + 0x212`.
+
+Note the validator expects **22** bytes while the builder emits **21** — pad the frame. That is one
+of two such mismatches found in this sweep; the other is `0xA9`, where the validator wants 6 and the
+builder emits 5. Both are silent in normal operation because the client reads only what it needs, but
+a strict sender should match the validator rather than the builder.
+| `0xA2` | 6 | HealthPush | `[A2][00][seq:u16][health:u16]` from `player + 0x58` |
+
+The stat's identity is now known: `player + 0x58` is the **health word** — the same field the block
+validators reject on when it is zero ("dead"). The client applies it through the local player's
+`vtable + 0x148` setter, which is what earlier notes could only describe as "a virtual setter". Its
+sibling `0xA3` carries a regenerating resource current-value from `player + 0x31C`, clamped by the
+client against a maximum at `+0x322` and stored at `+0x324` — the regenerate-toward-cap signature.
+Do not conflate that server-side `+0x31C` with the client's own two state bytes at the same offset,
+which `0xA8` writes.
 | `0xA5` | 20 + L | AreaData | `[A5][00][seq:u16][Y:u16][pad:2][X:u32][Z:u32][len:u8][pad:3][blob:L]` |
 
 Axis order is settled: the `u32` at offset 8 is **X**, the `u16` at offset 4 is **Y / up** (a
@@ -398,7 +415,7 @@ skipping that record — so one stale id silently drops every subsequent entity 
 | ID | Size | Name | Layout |
 |---|---|---|---|
 | `0x84` | variable | InventoryData | `[84][3 bytes][count:u8][pad:u8][count x 8 bytes]` |
-| `0x88` | variable | Chat | `[88][uninit][per-receiver seq:u16][len][text]`, text starts at offset 5, len ≤ 126 |
+| `0x88` | variable | Chat | `[88][uninit][per-receiver seq:u16][len][text]`, len ≤ 126, fixed 128-byte copy |
 
 Chat has **no plain-message path**: the inbound `0x87` case is inlined in the dispatcher and
 every payload goes through the command tokenizer, so unrecognised text dies silently and only
@@ -406,7 +423,18 @@ the `say` command broadcasts. The broadcast sink sends to **every in-use slot gl
 per-receiver sequence number and a fixed 128-byte copy of the text. Join and leave messages are
 real `0x88` packets from that same sink — "<name> joined the game" and "<name> left the game" —
 so they are not merely cosmetic console output.
-| `0x8D` | variable | BlockModify | `[8D][3 bytes][xyz:u32][len:u16][data]` |
+
+**One fidelity trap:** the length byte sits at offset 4 but the client renders its text starting
+at offset **6**. Stock clients therefore eat the first character of anything sent with the
+"obvious" layout. A replacement server must pad the frame so the visible text lands at byte 6 —
+total frame 134 bytes for a full-length message — or every chat line will be one character short.
+| `0x8D` | variable | EntityStatePush | `[8D][00][seq:u16][key:u16][tag:u8][gap:u8][len:u16][blob ≤ 0x1E8]` |
+
+`0x8D` was listed as "BlockModify" carrying an XYZ coordinate word. **That is wrong on both
+counts.** It is an entity state-change push: a `u16` key taken from `entity + 4`, a tag byte, a
+gap byte, a length and a blob, serialised through the entity's `vtable + 0x14`. It goes to
+observers **excluding the owner**, and the validator's `u16 + 10` rule matches cleanly. The
+XYZ packing described earlier belongs to a different packet and does not apply here.
 | `0x90` | variable | InventorySync | `[90][uninit][seq:u16][ctrl:u16][TLV stream from offset 6]` |
 
 `0x90` carries inventory changes as a **TLV stream**, not fixed-size entries. The `u16` at
