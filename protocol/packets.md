@@ -130,10 +130,18 @@ The server function that builds each of these packets is listed in
 below `0x40`, then a 16-byte name taken from the stride-`0x11` name array. It goes to the *other*
 slots, and the client stores it at `ctx + slot*0x11 + 0x212`.
 
-Note the validator expects **22** bytes while the builder emits **21** — pad the frame. That is one
-of two such mismatches found in this sweep; the other is `0xA9`, where the validator wants 6 and the
-builder emits 5. Both are silent in normal operation because the client reads only what it needs, but
-a strict sender should match the validator rather than the builder.
+Note the validator expects **22** bytes while the builder emits **21** — pad the frame, and the
+mechanism is now known: the client's per-opcode size table hard-codes 22 for `0x9A` (exactly
+`5 + 17`, the frame with the name at its full stride including a terminator the builder never
+sends), and the receive pump **drops the rest of the datagram** when a packet's available bytes are
+fewer than the expected size. So a 21-byte `0x9A` at the end of a datagram is lost outright, and a
+coalesced one makes the client eat a byte of the next frame. Emit 22 bytes: the name field is 17
+wide in the handler (`ctx + slot*0x11 + 0x212`), so the 16-byte copy is the side that truncates.
+That is one
+of two such mismatches found in this sweep; the other is `0xA9`, where the table assigns the shared
+fixed-6 size class (`0xa1`–`0xa4`, `0xa7`, `0xa8`, `0xab`–`0xae`, `0xb6`, `0xb8` are all 6) and the
+builder emits 5 — keep the pad byte. Both are silent in normal operation because the client reads
+only what it needs, but a strict sender should match the table rather than the builder.
 | `0xA2` | 6 | HealthPush | `[A2][00][seq:u16][health:u16]` from `player + 0x58` |
 
 The stat's identity is now known: `player + 0x58` is the **health word** — the same field the block

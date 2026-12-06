@@ -167,7 +167,13 @@ Still genuinely open, and stated as such rather than guessed:
   specification stands; the stock server cannot serve as a behavioural reference for those opcodes, and
   no response timing or reply set can be learned from it here.
 - Two validator/builder size mismatches are documented rather than explained: `0x9A` (validator 22,
-  builder emits 21) and `0xA9` (validator 6, builder emits 5). Match the validator when sending.
+  builder emits 21) and `0xA9` (validator 6, builder emits 5). Match the validator when sending —
+  and the reason is now on record: the client's per-opcode size table is a fixed constant for these
+  two opcodes (`0x9A` hard-coded 22, `0xA9` in the shared fixed-6 group), and the receive pump
+  **drops the rest of the datagram** when a packet's available bytes are fewer than the expected
+  size. A short final packet is lost entirely; a short coalesced packet makes the client consume one
+  byte of the next frame. Pad the name to 17 bytes for `0x9A` (the stride the handler uses) and keep
+  the pad byte for `0xA9`.
 
 **Closed since the first audit.** `0x9B`'s payload is named: it is the **world config seed word**
 from `global.klw` field #0, copied raw from `world + 0x148`, not a tick counter or an uptime —
