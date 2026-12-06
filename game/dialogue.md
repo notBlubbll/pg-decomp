@@ -39,11 +39,55 @@ Each reply is 6 bytes:
 | `+0` | 2 | value — the choice's id, sent in packet bytes 10 to 17 |
 | `+2` | 2 | next node index, written into the caller's node index when this reply is picked |
 | `+4` | 1 | gate argument, passed to vtable `+0x08` |
-| `+5` | 1 | gate flags: bit 0 enabled, bit 1 requires the `+0x08` check, bit 2 already chosen (persisted), bit 4 "special" |
+| `+5` | 1 | gate flags — see the bit table below |
 
-Bounds-checked predicates: `0x44E6D0` tests bit 1, `0x44E6B0` bit 2,
-`0x44E6F0` bit 4. Vector helpers: push `0x43BD10`, grow `0x43BD80`, clear
-`0x43BE00`, reserve `0x43BE50`, get entry `0x43BCE0`.
+**The gate-flag bits, corrected.** An earlier version of this page numbered them
+off by one and invented a persisted "already chosen" state. The predicates are:
+
+| Helper | Mask | Real meaning |
+|---|---|---|
+| `0x44E6D0` | `& 1` | **bit 0 — enabled / valid choice** |
+| `0x44E6B0` | `& 2` | **bit 1 — ask the availability hook (`+0x08`)** |
+| `0x44E6F0` | `& 4` | **bit 2 — "special" annotation flag** |
+
+There is no "already chosen" predicate anywhere in the image, and there is no
+fourth bit. Gate flags are written once at build time by the tree constructors and
+**never mutated**: exhaustive search finds exactly five readers of a reply gate byte
+(the chooser's inline bit-0 test, the three predicates, and one unrelated string
+copy), and the entry vector is reached through a get-entry helper with a single
+caller — the emitter. No per-player or per-NPC "taken" storage exists.
+
+Vector helpers: push `0x43BD10`, grow `0x43BD80`, clear `0x43BE00`, reserve
+`0x43BE50`, get entry `0x43BCE0`.
+
+### What the emitter sends — packet `0xB7`
+
+The emitter builds **three parallel bitmasks over the four reply slots**, and they
+go out on consecutive bytes:
+
+| Byte | Content |
+|---|---|
+| `[0]` | `0xB7` |
+| `[1]` | uninitialized stack — nothing ever writes it |
+| `[2..3]` | connection sequence word |
+| `[4..5]` | node id |
+| `[6]` | offered-reply mask (availability: index < count AND (bit 1 clear OR hook ≠ 0)) |
+| `[7]` | gate bit 0 "enabled" mask |
+| `[8]` | gate bit 2 "special" mask |
+| `[9]` | uninitialized stack |
+| `[10..17]` | the four reply **value** words — next-node indices are not sent |
+
+In single-reply mode (entry flags bit 1) the masks collapse to scalars: `[7]` and
+`[8]` become 0/1 for reply 0, and `[6]` stays 0.
+
+So bit 2 is a **static per-reply output flag**: when the emitter offers that reply
+it sets the reply's index in a third bitmask destined for byte `[8]`. Server-side it
+changes no control flow — availability is decided solely by bit 1 plus the hook,
+selection solely by bit 0. It is also never set alone; every observed use ORs it
+onto bit 0, and it appears in none of the 28 CrashSite entries. In the town tree
+only two replies carry it: `0x51` "Let's trade." (gate `0x07`) and `0x72` "Follow
+me." (gate `0x05`) — which are exactly the two that trigger execute-hook actions 5
+and 7. What the client renders differently cannot be answered from server code.
 
 ## The emitter
 
@@ -102,16 +146,35 @@ with it.
 | Offset | Field |
 |---|---|
 | `+0x04` | `u16` id |
-| `+0x08`, `+0x0C` | the kind-to-object registry the resolver walks |
+| `+0x08`, `+0x0C` | pair-table **count** and **array pointer**: each array entry is a pointer to an 8-byte `{ptrA, ptrB}` record, one side being the manager. Sized by the world add-entity path, not the constructor |
 | `+0x10` | nested Conversation with **36 hardcoded entries** — the labyrinth/quest dialogue |
-| `+0x24`..`+0x2C` | vector of 8-byte `{kind byte, object pointer}` records, 8 slots |
+| `+0x24`..`+0x2C` | vector of **≤8 task/job objects** (8-byte records: kind byte at `+0`, payload pointer at `+4..+7`). Not NPCs — see below |
 | `+0x40`..`+0x1B8` | **8 NPC name slots, 0x30 bytes each** |
 | `+0x1C0` | the 0x30-byte town name |
-| `+0x1F0`..`+0x20C` | 8 dwords of per-member state |
+| `+0x1F0`..`+0x20C` | **per-member job cooldown dwords**, decremented every tick by the town tick `0x4E6910`; case 6 requires one to be zero before assigning a job |
 | `+0x210`..`+0x220` | the town bounds box: X and Y extents plus a layer word |
 | `+0x228`..`+0x230` | town centre |
+| `+0x234` | busy flag set by execute-hook case 1 (**hook frame**: the hooks' `this` is the Conversation sub-object at `town+0x10`, so hook-relative `+0x224` is town-relative `+0x234`) |
 | `+0x3C` | a refcounted 0x200-byte side object |
 | `+0x238`..`+0x244` | four derived coordinates from the pattern |
+
+**The registry is not an NPC list.** Exhaustive search for writes into the record
+vector returns exactly four writers and no others: `0x401120` (save-load, matching
+a 16-bit id against the world entity list), `0x401380` (create, storing a freshly
+built task into a free slot), `0x401250` (collect-all) and `0x4014C0` (collect-one).
+**No code anywhere writes the record's kind byte or grows the vector** — the stride-8
+element type has no push-back counterpart, since the conversation helpers are hard-coded
+to stride `0x1E`. So the eight records and their kind values are established outside the
+structured paths, by the save/entity loader writing raw records; the runtime system only
+fills and empties them. The pair-table skeleton at `+0x08`/`+0x0C` is likewise sized by
+the world add-entity path `0x4C2480` calling `FUN_004A5EB0` with a count taken from the
+object's own vtable slot `+0x20` — the constructor provably zeroes all three fields.
+
+What *does* distinguish "slot 0" from "slots 1–7" is the **vector index** returned by
+`0x4012D0`, which walks the registry, resolves each record's kind through the pair
+array, keeps the side that is not the manager (rejecting one whose `+7` "gone from
+play" flag is set, written by `FUN_004A5E40`), and on a match with the talking NPC
+writes its index. Index 0 is the quest-giver/tradesman; 1–7 are the rest.
 
 **Names are picked by `0x4E7140`**, the same function that fills the local-name
 slots. It reads the locale strings `"local"` for the town name at `+0x1C0` and
@@ -161,11 +224,11 @@ everything else returns 0, i.e. hidden. Only **4 of ~40** replies are conditiona
 |---|---|---|
 | 0 | player-state int at `+0x24` **== 14** | `0x66` "How can I note down the combination?" |
 | 1 | same int **== 15** | `0x69` "About that, where is the labyrinth entrance?" |
-| 2 | the talking NPC is at town registry **slot 0** | `0x51` "Let's trade." |
-| 3 | the talking NPC is at town registry **slot 1-7** | `0x6F` "Is there anything I can help you with?" |
+| 2 | registry index returned by `0x4012D0` **== 0** | `0x51` "Let's trade." |
+| 3 | same index **!= 0** | `0x6F` "Is there anything I can help you with?" |
 
-So town menu entries *are* gated, but sparingly — slot 0 is the quest/shop NPC and
-slots 1-7 are townsfolk, which is how the same reply list serves both.
+So town menu entries *are* gated, but sparingly — index 0 is the quest-giver/tradesman
+and 1–7 are townsfolk, which is how the same reply list serves both.
 
 **`0x4E62A0` — execution.** An 8-case dispatcher on the entry's action byte that
 rewrites `*nodeIndex` and performs side effects, returning 0 only when the NPC
@@ -173,15 +236,30 @@ cannot be resolved:
 
 | Case | Effect |
 |---|---|
-| 0 | route by NPC registry slot: slot 0 → #9 if `town+0x224` is set, else player-state `+0x24` 12 → #13, 13 → #19, 14-17 → #22, ≤11 → #0; then the shared tail (waiting player → #34, hurt player → #35, distant player → #26, else a random greeting #27-#30) |
-| 1 | set `town + 0x224 = 1` |
+| 0 | route by registry index: **0** → #9 if the town busy flag (`town+0x234`) is set, else player-state `+0x24` 12 → #13, 13 → #19, 14-17 → #22, ≤11 → #0; **≠0** → the townsfolk branch. Shared tail: waiting player → #34, hurt player → #35, then `FUN_004E7810` → #26 if the NPC is not facing the player, else a random greeting #27-#30 |
+| 1 | set the town busy flag at `town + 0x234` (hook-relative `+0x224`) |
 | 2, 3 | quest-state transitions on the player-state counter: if `+0x24` is 11 or 12, toggle the bool at `+0x2C`, clear `+0x30`/`+0x34`, set `+0x50 = 1` |
-| 4 | distance-to-centre check plus a player sound, `*extra = 6` |
+| 4 | placement check plus a player sound, `*extra = 6`. Note it does **not** call `FUN_004E7810` — that function has exactly one call site in the image, in case 0's tail |
 | 5 | `FUN_00401A00` end-of-conversation cleanup including the 30-item inventory sync — **this is where "Let's trade." opens the trade UI** |
-| 6 | town job: if the per-member dword `+0x1F0 + slot*4` is 0, start a job through `FUN_00401380` with a random type 1/3/4/5 and set the cooldown to 600 |
-| 7 | `FUN_00497440` — the "Follow me." close-out |
+| 6 | town job: require registry index ≤ 7, refuse if `FUN_00401490` reports a task already pending, require the per-member cooldown dword (`town+0x1F0 + slot*4`) to be zero, pick a type from `rand() & 0x80000003` normalised to 0..3 mapped to **types 1, 3, 4, 5**, build it through `FUN_00401380`, and set the cooldown to **600** |
+| 7 | `FUN_00497440` — the "Follow me." close-out: parks the NPC in follow/wait mode (`+0x7E = 4`, `+0x7F = 0x14`, copies `+0x88/+0x8C/+0x90`), which is precisely the state case 0 later detects for "I'll wait here." |
 
 CrashSiteManager's hook (`0x441310`, 5 actions) is the same design with fewer steps.
+
+### The five helpers, resolved
+
+Previously inferred from call sites only; all five bodies are now read:
+
+| Function | Actual behaviour |
+|---|---|
+| `0x47A800` | A pure predicate: fail if its first operand is null, succeed immediately if `vtable+0x10` says so, otherwise compare up to **16 bytes** of `obj+0x60` against a blob, succeeding on a full/prefix match or at a NUL. In case 0 it follows the world's "get name string" vcall — success routes to node #1, the beard menu |
+| `0x401490` | Peek/retire the task in a slot: retires it only if its `+0x21` finished flag is set, then returns whatever is left. So a non-zero return means **an unfinished task occupies the slot** — case 6 uses that to print "someone is already helping me out" |
+| `0x401380` | Mint a numbered job: validate the slot exists and is free, validate the target, mint a fresh short id, fetch the target's name string, build the task via factory `0x47B840(type, id, name)`, stamp `target+0x368/+0x36A` with the id, store into the registry slot |
+| `0x497440` | Follow/wait parking, gated behind `vtable+0x12C`; installs the state case 0 recognises |
+| `0x4E7810` | **Shortest angular difference in radians, not a distance.** Folds two headings into `[0, π]`. Its single call site compares against **2.9670596 rad ≈ 170°**: above that, the townsman is not looking at the player and the line is "Don't sneak up on me like that!" |
+
+That last one corrects an earlier note here which described the #26 branch as a
+distance-to-town-centre test. There is no distance computation involved.
 
 ### The 36 town entries
 
@@ -252,10 +330,13 @@ What the tree says:
   values `0x66` (arg 0) and `0x69` (arg 1) on node `0x65`; values `0x51` (arg 2)
   and `0x6F` (arg 3) on nodes `0x6A`-`0x6E`. These are the only replies whose
   visibility depends on player or town state — everything else is unconditional.
-- Replies with gate flag `0x05` (bit 0 enabled, bit 2 set, no `+0x08` check):
-  value `0x72`, always pointing at the terminal `0xFFFF` at index 33.
+- Replies with gate flag `0x05` (bit 0 enabled, bit 2 "special", no `+0x08` check):
+  value `0x72`, always pointing at the terminal `0xFFFF` at index 33. Bit 2 changes
+  no server-side control flow — it only sets the reply's index in packet byte `[8]`.
 - Replies with gate flag `0x00` and next index 0 (`0x3A`, `0x4B`, `0x67`, `0x82`)
-  are **disabled exit or back slots**.
+  are **disabled exit or back slots**: bit 0 clear means the chooser rejects them
+  outright and they appear in none of the three outgoing masks. Node #22's reply
+  `0x67` ("Not yet.") is therefore disabled, not "hidden until the quest".
 
 ## Starting and ending a conversation
 
