@@ -121,13 +121,37 @@ The server function that builds each of these packets is listed in
 | `0x09` | variable | EntityBatchUpdate | `[09][flags][entryBytes:u16][entries]` |
 | `0x80` | 504 max | ChunkData, first fragment | see [chunks.md](chunks.md) |
 | `0x81` | 496 max | ChunkData, continuation | `[81][7 bytes][data]`, no fragment-size field; see [chunks.md](chunks.md) |
-| `0x96` | 310 to 509 | WorldInit | world and region data |
+| `0x96` | 16 | PositionNotice | `[96][00][seq:u16][newX:i32][newZ:i32][flag:u8][yaw:u8][2 pad]` |
 | `0x9A` | 22 | WorldRegionData | `[9A][3 bytes][index:u8][3 bytes][u32][u32][u32][u16]` |
-| `0xA2` | variable | WorldDataA2 | world and region data |
-| `0xA5` | variable | WorldRegionDataA5 | `[A5][3 bytes][u32][u32][u32][count:u32][count bytes]` |
-| `0xB2` | 24 | WorldEventB2 | `[B2][3 bytes][u32][u32][u32][u32][u32]` |
-| `0xB3` | 10 | WorldEventB3 | `[B3][3 bytes][u32][u16]` |
-| `0xBB` | 16 | WorldEventBB | `[BB][3 bytes][u32][u32][u32]` |
+| `0xA2` | 6 | PlayerStatChange | `[A2][00][seq:u16][value:u16]` from `player + 0x58` |
+| `0xA5` | 20 + L | AreaData | `[A5][00][seq:u16][coordB:u16][pad:2][coordA:u32][coordC:u32][len:u8][pad:3][blob:L]` |
+| `0xB2` | 24 | AttributeBulk | `[B2][00][seq:u16][identity:u32 as two u16][4 bytes][4 records as (b12+i, b16+i)][finalise:u8][00]` |
+| `0xB3` | 10 | AttributeSingle | `[B3][00][seq:u16][key:u32][valueA:u8][valueB:u8]` |
+| `0xBB` | 16 | BroadcastTrigger | `[BB][00][seq:u16][u32][u32][u32]` — payload ignored by the client |
+
+**Three names on this page were wrong and are corrected here.** An earlier version
+called `0x96` "WorldInit, 310 to 509 bytes", `0xA2` "WorldDataA2" and `0xA5`
+"WorldRegionDataA5". None of them is world initialisation:
+
+- **`0x96` is a per-player position notice**, 16 bytes, sent on any server-side
+  relocation — spawn placement, teleport, or an accepted movement update. The flag byte
+  means "this moved you, re-run visibility". The yaw byte is
+  `round(angleRad / π * 128 + 256.5)` truncated, and **the client drops the `+256.5`
+  bias** — replicate the server formula verbatim rather than "fixing" it.
+- **`0xA2` is a player stat change**, driven by the dirty-mask byte at `player + 0x32E`.
+- **`0xA5` is area data**: three quantised coordinates plus a blob, broadcast to every
+  player watching the region through the same viewer gate `0xA6` uses. Which axis each
+  coordinate is could not be settled; send `round(coord)` in each slot.
+
+**The real join-time initialisation path is chunk data (`0x80`/`0x81`), snapshot
+section `0x09`, player info `0x9A` and the region queue `0x84`.** There is no join-only
+burst packet.
+
+`0xA2`, `0xA3` and `0xAF` are three arms of that one dirty byte, cleared after the
+checks: bit 0 → `0xA2` from `player + 0x58`, bit 1 → `0xA3` from `player + 0x31C`
+(clamped against a companion bound on the client, the signature of a regenerating
+resource), bit 2 → `0xAF` from `player + 0x328`. The stat names are not recoverable from
+these dumps — the client only routes them through virtual setters.
 
 ## The `0x84` region-crossing queue
 
@@ -217,19 +241,48 @@ seed, or `0x0B` was sent).
 | `0x90` | variable | InventoryUpdate | sent after an inventory change |
 | `0x95` | 6 | Reject | `[95][--][seq:u16][reason][--]`, the shared rejection reply |
 | `0x9B` | 8 | EntityAction9B | `[9B][id:3][value:u32]` |
-| `0x9E` | variable | BlockUpdate | built by `0x4A3CA0`; full layout not yet decoded |
-| `0xA3` | 6 | EntityCounter | `[A3][id:3][counter:u16]` |
+| `0x9E` | 8 + L | NamedRecordPush | `[9E][00][seq:u16][len:u8][kind:u8][key:u16 echo][text:L]`, L ≤ 47 |
+| `0xA3` | 6 | PlayerStatChange | `[A3][00][seq:u16][value:u16]` from `player + 0x31C` |
 | `0xA6` | variable | EntityList | `[A6][id:3][count:u8][pad:u8][count x u16]` |
-| `0xA8` | 6 | EntitySlotUpdate | `[A8][id:3][slot:u8][flags:u8]` |
+| `0xA8` | 6 | IndexedStateSet | `[A8][00][seq:u16][value:u8][selector]`, bit 7 of byte 5 selects one of two client state bytes |
 | `0xA9` | 6 or more | ServerQuery | `[A9][id:3][type:u8][pad:u8]` |
-| `0xAC` | 6 | EntityActionAC | `[AC][id:3][action:u8][arg:u8]` |
-| `0xAD` | 6 | EntityActionAD | `[AD][id:3][arg:u16]` |
-| `0xAE` | 6 | EntityActionAE | `[AE][id:3][arg:u16]` |
-| `0xAF` | 8 | EntityActionAF | `[AF][id:3][arg:u32]` |
-| `0xB4` | variable | EntityState | `[B4][id:3][u32][x:i32][y:i32][u32][flags:u8][nameLen:u8][name]` |
-| `0xB5` | 34 | BulkEntityState | `[B5][id:3][4 x 7 bytes][u16]` |
-| `0xB6` | 6 | EntityEventB6 | `[B6][id:3][arg:u16]` |
+| `0xAC` | 6 | ViewRadiusAck | `[AC][00][seq:u16][oldRadius:u8][newRadius:u8]` — replies to `0xAB` |
+| `0xAD` | 6 | EntityActed | `[AD][00][seq:u16][entityId:u16]` — the full `u16`, used as a lookup key |
+| `0xAE` | 6 | OwnerStateSet | `[AE][00][seq:u16][value:u8]` applied to the receiver's own player |
+| `0xAF` | 8 | StatNudge | `[AF][00][seq:u16][value:u32]` — **payload ignored by the client** |
+| `0xB4` | 24 + L | NamedEntityState | `[B4][00][seq:u16][state:4][coordA:u32][coordC:u32][coordB:u16][handles:2][flags:u8][nameLen:u8][tail:2][name:L]` |
+| `0xB5` | 34 | StateRecordsBulk | `[B5][00][seq:u16][4 x 7-byte records][u16]` |
+| `0xB6` | 6 | StateRecordsClear | `[B6][00][seq:u16][arg:u16]` — mode-0 arm of what `0xB5` does in mode 1 |
 | `0xB7` | 18 | QuestEvent | `[B7][3 bytes][u32][u32][u32][u16]` |
+
+**`0x9E` was named "BlockUpdate" and is not one.** Neither of its two builders writes a
+coordinate, a float, a block id or a chunk reference, and the client handler contains no
+world-mutation code. It pushes a **variable-length inline text record** addressed by a
+16-bit key and a kind byte (`0` if the player asked with `0x8D`, `1` if with `0x8F`).
+Total size is `8 + L`, agreed independently by both binaries' validators, and `L` must
+stay under 48 because the server's own scan stops at 48 while the client truncates at
+47. Sending it has a side effect an emulator must reproduce: the record carries a
+**16-bit viewer mask**, and delivering `0x9E` subscribes the receiving slot to that
+record. Skip the registration and later updates go to the wrong players.
+
+**`0xB4` is the only member of this family that carries a name**, and it is not a batched
+`0x09` entry — different offsets, different format. Its flag byte has five exercised bits:
+bit 0 present (clear means *removal*, and no coordinates or name are read at all), bit 1
+linked update through the entity resolver, bit 2 forwarded as a boolean, bits 3 and 4 mark
+coords A and C as fractional (add 0.5). `0xB5` and `0xB6` are one mechanism with two arms
+— four state records, or a reset — and both route through the same apply function.
+
+`0xB2` and `0xB3` are likewise two forms of one attribute setter: the four-record bulk form
+with a packed identity word and a finalise flag, and the single-record form. They are
+emitted when a quest event gets **claimed** by a handler; an unclaimed event is retained in
+a 64-bit pending bitmap at `owner + 0x950`/`+0x954` and retried rather than dropped. An
+earlier note here attributed that selection to the network tick reading a per-player queue
+type, which is not where the selector lives.
+
+`0xAD` resolves its recipient from `u16 @ entity + 4` and carries that same `u16` as a
+client-side lookup key; an earlier note called it "the low byte of the acting entity's id",
+which understates it. `0xAF` is live but payload-dead: the client ignores the dword and only
+sets a status bit.
 
 In `0x09` the `u16` at offset 2 is the size in bytes of the entry area, not a
 count. Each entry is a `u16` type ID, a `u8` counter, then 3 to 20 bytes that

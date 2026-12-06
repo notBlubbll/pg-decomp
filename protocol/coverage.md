@@ -136,19 +136,36 @@ does allocate a size rule for it and pass it onward. Accepted, then dropped.
 
 ## Remaining gaps, stated honestly
 
-No opcode is undocumented at the framing level — every ID in the validator has a
-size rule and a direction. What remains undecoded is **payload semantics**, and it
-is worth naming precisely because a replacement server has to *emit* these:
+**Closed by a follow-up decode.** The framing-level gaps below were resolved by reading
+the builders and the client handlers directly; the corrected names and layouts are now in
+[`packets.md`](packets.md). What was wrong is worth keeping on record, because each was a
+published name rather than a guess:
 
-| Opcode | Status |
-|---|---|
-| `0x94` | listed as "not yet decoded"; size 8 known |
-| `0x9E` | built by `0x4A3CA0`; "full layout not yet decoded" |
-| `0x96`, `0xA2`, `0xA5` | world/region init payloads named but only partly laid out |
-| `0xB2`, `0xB3`, `0xBB` | emitted with generic names; field meanings unassigned |
-| `0xAC`, `0xAD`, `0xAE`, `0xAF` | named `EntityActionXX`; argument semantics unassigned |
-| `0x89`, `0x8A` | spawn/anim shapes known; the trailing name/anim fields are only partly resolved |
+| Opcode | Was published as | Actually is |
+|---|---|---|
+| `0x9E` | BlockUpdate, layout unknown | **NamedRecordPush** — inline text record plus a viewer-mask subscription side effect |
+| `0x96` | WorldInit, 310–509 bytes | **PositionNotice**, 16 bytes, sent on any server-side relocation |
+| `0xA2` | WorldDataA2 | **PlayerStatChange**, 6 bytes, dirty bit 0 of `player + 0x32E` |
+| `0xA5` | WorldRegionDataA5 | **AreaData** — three quantised coordinates plus a blob, region-viewer broadcast |
+| `0xB2`/`0xB3` | WorldEventB2/B3 | two forms of one attribute setter, emitted when an event is claimed |
+| `0xB4` | EntityState, generic layout | **NamedEntityState**, the only member carrying a name, with a removal arm |
+| `0xB5`/`0xB6` | BulkEntityState / EntityEventB6 | mode-1 and mode-0 arms of one apply function |
+| `0xBB` | WorldEventBB | broadcast refresh trigger — the client reads nothing but the header |
+| `0xAC` | 5 bytes from a capture note | **6 bytes**: previous radius then new clamped radius |
+| `0xAD` | "low byte of the acting entity's id" | full `u16`, used as a client lookup key |
 
-Those are the next useful targets for a full-server emulator, in that order:
-`0x9E` (block updates the client must apply), then the world-init trio
-(`0x96`/`0xA2`/`0xA5`), then the entity-action group.
+Still genuinely open, and stated as such rather than guessed:
+
+- `0x9E`'s two record kinds (0 and 1) are unnamed anywhere; only their selectors are known.
+- `0xA5`: which quantised coordinate is which axis. Values are rounded floats and the wire
+  order does not match the callback order.
+- `0xA2`/`0x9B`: the stat at `player + 0x148` is only ever reached through a virtual setter.
+- `0xA8`: whether the client's compare reads byte 4 or byte 5 — the builder side is
+  unambiguous, the client pseudocode is not.
+- `0xB2`: the intended semantic pairing of the eight bytes at offsets 12..19, beyond the
+  mechanical `(12+i, 16+i)` interleave the client performs.
+- `0xBB`: the argument to the client's single handler call, lost in the decompilation.
+
+One caveat that applies to all of it: every wire length here is inferred from the two
+binaries' validators, which agree with each other. No captured traffic was available to
+confirm any packet byte-for-byte.
