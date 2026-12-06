@@ -164,9 +164,12 @@ Still genuinely open, and stated as such rather than guessed:
   cause is not explained — emit at 20.
 - `0xB9`'s action gate lives behind a target whose address could not be resolved from `.rdata`, so
   "action < 4 selects a four-entry table" is recorded as reported, not verified.
-- `0xBD`'s routing: the page says it never reaches the dispatcher, yet its handler body sits inside
-  `FUN_0049E0F0`'s span with the other 29 handlers, and raw disassembly of the reliable callback shows
-  no dispatch call at all. Untraced; its inertness is certain regardless.
+- `0xBD`'s dispatch path, and the wider question it exposed, are now **resolved**: the client emits
+  exactly the documented client-to-server opcodes (four proved at machine-code level), and the server's
+  receive pump routes every opcode `>= 0x80` to sequence bookkeeping without dispatching it, in all
+  three shipped artifacts. Those handlers are unreachable code in these binaries. The wire format
+  specification stands; the stock server cannot serve as a behavioural reference for those opcodes, and
+  no response timing or reply set can be learned from it here.
 - Two validator/builder size mismatches are documented rather than explained: `0x9A` (validator 22,
   builder emits 21) and `0xA9` (validator 6, builder emits 5). Match the validator when sending.
 - `0x8D`'s key/tag/gap fields are structurally decoded but their semantics are not assigned.

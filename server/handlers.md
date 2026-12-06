@@ -720,25 +720,47 @@ from a function start runs past the end of small functions. `FUN_0049F3A0` is 17
 at `0x49F44B`, so a `call edx` at `0x49F46D` visible in that window belongs to the *following*
 function, not to it. Function sizes must come from the decompiler header, not from the window.
 
-### What the client side adds — and the one thing still needed
+### Verdict: the client speaks exactly this protocol, and the stock server does not dispatch it
 
-The direction table is internally consistent: the client's receive dispatcher (around client dump
-lines 214200–215460) has **no cases** for any of the opcodes these docs label client-to-server —
-`0x85`, `0x86`, `0x87`, `0x8E`, `0x8F`, `0x91`–`0x94`, `0x97`–`0x99`, `0x9C`, `0x9D`, `0xA0`,
-`0xA1`, `0xA4`, `0xA7`, `0xAB`, `0xB0`, `0xB1`, `0xB8`, `0xB9`, `0xBC`, `0xBD`. Those opcodes
-appear only in the client's *size-table* function (client dump lines 205942–206080 and 207407),
-which mirrors the server's and says nothing about direction.
+The last unknown is closed too. The client's send builders were traced, and every documented
+client-to-server opcode has a named builder writing that exact byte at buffer offset 0 — four
+proved at machine-code level on the unpatched twin:
 
-So the documented split is not inverted, and the ≥0x80 payloads are genuinely client-to-server
-traffic by the client's own expectations. The remaining unknown is narrower than it was: **what
-opcode values the live client actually emits on the wire.** Two ways to settle it, neither yet done:
+```
+; FUN_005292a0 -> movement        005292F3  mov byte ptr [ebp-0x10], 0xBC
+; FUN_00528580 -> block placement 00528654  mov byte ptr [ebp-0x1c], 0x85
+; FUN_00529310 -> connect probe   00529351  mov byte ptr [ebp-4],   0xBD
+; FUN_005246f0 -> chat            0052472D  mov byte ptr [ebp-0x88], 0x87
+```
 
-- trace the client's send builders (the functions that fill a buffer's first byte before handing it
-  to the reliable sender `0x52E5F0` or the inline `sendto` path), or
-- capture one exchange from a running client.
+Together with the two facts above — the pump routes `>= 0x80` to window bookkeeping, and every
+shipped artifact shares that structure — the three legs of the argument are complete:
 
-A capture settles it in minutes; the static trace is a longer pass because opcode stores are not
-grep-able — Ghidra renders them as character literals or concatenations rather than named constants.
+1. the client emits exactly the opcodes these docs describe;
+2. the server's receive pump hands those same opcodes to sequence tracking and acknowledgement
+   only;
+3. no shipped artifact offers a second path.
+
+**So in these binaries the `>= 0x80` handlers are unreachable code.** A client playing against the
+shipped dedicated server is speaking a protocol the server does not act on — which is not a state a
+shipping product can be in, so at least one of these readings must be wrong about production rather
+than about this code: most plausibly these artifacts are not the build that served live play. That
+last step is inference, not evidence, and is labelled as such.
+
+What this means for emulation, stated precisely:
+
+- **The wire format documentation stands.** It describes what a real client emits and what the
+  handlers were written to do, so it remains the specification a replacement server must implement
+  to interoperate with the shipped client.
+- **The stock server cannot serve as a behavioural reference for those opcodes.** Its `>= 0x80`
+  handlers never run, so nothing here tells you how a working server should *respond* — no timing,
+  no reply set, no telemetry. Those must come from a capture against a live server, or from
+  first-principles design.
+- **Do not treat "the server handles `0x85`" as established anywhere in these docs.**
+
+One useful side-detail from the same pass: `0x93` (hotbar select) doubles as the reliable heartbeat
+— it is re-sent every 250 ms by the connection tick, and gameplay builders send it first whenever
+the selected slot byte changes.
 
 **What does not change:** the field maps describe real code and the real wire format, so they
 remain the specification an emulator must implement. What changes is the claim that the shipped
