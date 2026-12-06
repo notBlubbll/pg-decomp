@@ -182,30 +182,32 @@ the mesher pass, which had identified `0x562590` as 300 vertices of `0x14`-byte 
 and dismissed it as sky — the chain is now pinned rather than merely suspected, and
 the stride-`0x14` format belongs to the sky renderer.
 
-### The terrain candidate
+### The terrain candidate — tested, and the data source corrected
 
-The narrowed terrain-side path is a per-frame scatter pipeline:
+The scatter pipeline `0x447AB0` → `0x5B3290` → `0x5A91B0` was read, and the call chain is real
+(`0x447AB0` calls `0x5B3290`, which calls `0x5A91B0` twice). **But it does not consume the
+mesher's `chunk+0x34` classified-entry list** — `0x447AB0` contains no read of that list, no walk
+of 0x54-byte entry nodes, and no call to the mesher's node machinery.
 
-```
-0x447AB0  (Client::+0x44)  ->  0x5B3290  ->  0x5A91B0
-```
+The offsets that seemed to match the entry-node fields are a different structure: `+0x44`/`+0x46`
+read as a `u16` min/max pair with a float derived as `value * *(float *)(rec + 0x30)` — the
+min/max/scale signature of a UI slider widget, with the byte at `+0x54` gating the scaling. The
+coincidence is close enough to mislead and is recorded so it does not mislead twice.
 
-which uploads **chunk-window meshes in stride-`0x2C` format** through renderer slot
-**`+0x10C`** — not the `0x14`/`+0x104` chain above. That is consistent with the
-device exposing three interleaved formats for three different renderers, and it puts
-terrain on the `0x2C` variant (position, UV, then normalised ubyte colour triples).
+What the pipeline *does* consume is the mesher's **input**: `0x5B3290` walks the raw chunk's
+variable-length tile entries (count masked `& 0x7F`, entries stepping in threes) and indexes the
+0x34-stride block registry through `(u16 at rec+8) * 0x34 + *(int *)(chunk + 0x1D30)` — the same
+registry arithmetic documented in `block-id-names.md` — with the chunk reached through a per-slot
+array at `param_1 + slot*8 + 0xBD0`.
 
-What is still open, stated plainly:
+So the stratum is: raw tile blob + block registry → `0x447AB0` → `0x5B3290` → `0x5A91B0`. The
+classified-entry output list at `+0x34`/`+0x38` is consumed inside the mesher's own second loop,
+and it is that loop's consumers — the face-run construction — rather than this pipeline that
+finish the vertex path.
 
-- The scatter pipeline is a **candidate**, not a confirmed consumer. Its link to the
-  mesher's `chunk+0x34` classified-entry nodes has not been read through.
-- The **item-registry class** is the last unresolved question on this path.
-- Slot `+0x108` (stride `0x30`) still has no attributed renderer.
-
-Also still open from the same pass: whether the `0x40xxxx` mesher-support cluster —
-`0x405AA0`, `0x409CF0`, `0x40AE10`, `0x40AF60`, several of which have no direct
-callers — is reached through a second vtable table the way `0x661E2C` explains the GL
-family.
+Still unverified, stated as such: which device slot and stride the upload uses (the `+0x10C` /
+stride-`0x2C` attribution came from the earlier candidate note and has not been read), and what
+`FUN_005A91B0` computes.
 
 ## The function cluster
 
