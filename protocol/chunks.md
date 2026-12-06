@@ -287,9 +287,13 @@ vtable `+0x10C`. Enting sets `+0xCD[slot]` to 1, increments `+0x10D`, and calls
 vtable `+0x108`. The queue is flushed through vtable `+0x110`, and the new radius
 is stored only afterwards.
 
-**Note the conflict with the region pass**, which reported the viewer byte as
-saturating at 1 and being zeroed on cull. Both readings are recorded; the
-difference is what "leave" writes, 1 or 2, and it is unresolved.
+**This resolves the old conflict with the region pass.** `region + 0xCD[slot]` is a
+three-state byte, not a flag: `0` absent (constructor default, 64 bytes zeroed),
+`1` viewing, `2` just-left/grace. Leave writes `1 → 2` and enter writes
+`0 → 1`; a reader that only samples one side of those transitions reports
+either "saturates at 1" or "zeroed on cull", which is where the two earlier
+readings diverged. The region-wide counter is the separate byte at `+0x10D`,
+and consumers that test `1 < byte` are testing for the "2" state.
 
 ### Block break, packet `0x9C`
 

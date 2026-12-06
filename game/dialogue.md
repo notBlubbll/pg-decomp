@@ -123,6 +123,80 @@ packet `0xB7`, and because the town's node-execution callback is constant-true,
 a town conversation node is a pure "show menu" — its reply values are ids the
 client interprets.
 
+### The 36 town entries
+
+Exactly 36 entries, vector indices `0` to `0x23`, each a 30-byte record
+`{node u16, reply count u8, action u8, flags u8, then four 6-byte replies
+{value u16, next index u16, gate arg u8, gate flags u8}}`. The reply slots are
+re-zeroed before every entry, and Ghidra's `CONCAT22` reads carry over from a
+word-wise store: where a store fills only one half, the other half is a runtime
+zero, not a decompiler artefact.
+
+| # | Node | Replies | Action | Flags |
+|---|---|---|---|---|
+| 0 | `0x39` | 3 | — | auto-chain |
+| 1 | `0x3C` | 3 | — | — |
+| 2 | `0x40` | 1 | — | — |
+| 3 | `0x42` | 1 (value 0) | — | single-reply |
+| 4 | `0x43` | 1 (value 0) | — | single-reply |
+| 5 | `0x44` | 3 | — | — |
+| 6 | `0x48` | 1 (value 0) | — | single-reply |
+| 7 | `0x49` | 2 | — | — |
+| 8 | `0x4C` | 3 | — | — |
+| 9 | `0x50` | 3 | **1** | auto-chain |
+| 10 | `0x52` | 2 | — | — |
+| 11 | `0x55` | 3 | — | — |
+| 12 | `0x56` | 1 | — | — |
+| 13 | `0x5A` | 3 | **2** | auto-chain |
+| 14 | `0x5E` | 2 | — | — |
+| 15 | `0x5F` | 1 | — | — |
+| 16 | `0x60` | 1 | — | — |
+| 17 | `0x5F` | 1 (value 0) | — | single-reply |
+| 18 | `0x60` | 1 (value 0) | — | single-reply |
+| 19 | `0x61` | 1 | **3** | auto-chain |
+| 20 | `0x63` | 1 (value 0) | — | single-reply |
+| 21 | `0x64` | 0 | — | terminal |
+| 22 | `0x65` | 3 | — | — |
+| 23 | `0x68` | 0 | — | terminal |
+| 24 | `0x37` | 0 | **4** | pure action |
+| 25 | `0xFFFF` | 0 | **5** | terminal action |
+| 26 | `0x6A` | 3 | — | — |
+| 27 | `0x6B` | 3 | — | — |
+| 28 | `0x6C` | 3 | — | — |
+| 29 | `0x6D` | 3 | — | — |
+| 30 | `0x6E` | 3 | — | — |
+| 31 | `0x70` | 0 | **6** | pure action |
+| 32 | `0x71` | 0 | — | terminal |
+| 33 | `0xFFFF` | 0 | **7** | terminal action |
+| 34 | `0x73` | 0 | — | terminal |
+| 35 | `0x81` | 2 | — | — |
+
+What the tree says:
+
+- **Root** is index 0, node `0x39`. Reply `0x3B` opens submenu `0x3C`; reply value
+  `3` goes to `0x40`.
+- **Action nodes** carry action bytes **1 to 7** at indices 9, 13, 19, 24, 25, 31
+  and 33 — every one of them with flags bit 0, so the emitter invokes the town
+  execute hook `0x4E62A0` with that byte. Indices 24 (`0x37`) and 33 (`0xFFFF`)
+  are pure action nodes with zero replies. The town runs **7** scripted steps,
+  where CrashSiteManager runs 5.
+- **`0xFFFF` terminal nodes** appear twice, at indices 25 and 33 — the
+  "conversation over" id.
+- **Single-reply nodes** (flags bit 1: `0x42`, `0x43`, `0x48`, `0x5F`, `0x60`,
+  `0x63`) all carry value word **0** and only a next index — label-less
+  "chain to the next menu" nodes, the same shape CrashSiteManager uses.
+- **Duplicate node ids**: `0x5F` and `0x60` each appear twice (indices 15/17 and
+  16/18) with different flags. The emitter walks by index, so these are two
+  different nodes that merely share the id word shown to the client.
+- **Gated replies** (gate flag bit 1, so the availability hook `0x4E6860` decides):
+  values `0x66` (arg 0) and `0x69` (arg 1) on node `0x65`; values `0x51` (arg 2)
+  and `0x6F` (arg 3) on nodes `0x6A`-`0x6E`. These are the only replies whose
+  visibility depends on player or town state — everything else is unconditional.
+- Replies with gate flag `0x05` (bit 0 enabled, bit 2 set, no `+0x08` check):
+  value `0x72`, always pointing at the terminal `0xFFFF` at index 33.
+- Replies with gate flag `0x00` and next index 0 (`0x3A`, `0x4B`, `0x67`, `0x82`)
+  are **disabled exit or back slots**.
+
 ## Starting and ending a conversation
 
 Conversation state lives **on the NPC creature**, not on the player:

@@ -308,9 +308,23 @@ record, and both are handled by `0x4C54C0`.
 | `0x9D` | 20 | bytes 4 to 11 | bytes 12 to 19 |
 
 The block record holds a position, a block type, a rotation and a key byte.
-The exact meaning of each bit is described in the source report; the names
-"rotation" and "column" for two of the fields are inferred from how other code
-reads the same record.
+The record is decoded byte by byte in the shared worker `0x4C54C0`, and the bit
+positions are proven:
+
+| Record byte(s) | Reading | Meaning |
+|---|---|---|
+| byte 0 bit 7 | sign-tested | mode flag: set selects the alternate emitter `0x41A120`, clear uses `0x4193D0` plus the `0xA6` broadcast |
+| byte 0 bits 0–6 | `& 0x7f` | block type — only `0x30`, `0x31` and `0x32` act; everything else falls through |
+| byte 0 | `& 0xFFFFFFAF \| 0x2F` | a normalisation mask applied before the type is forwarded (bit 4 cleared, bits 0–3 and 5 forced) |
+| bytes 4–5 | `u16` word | forwarded verbatim and echoed back |
+| byte 1 + byte 2 bits 4–7 | `(b2 & 0xF0) << 4 \| b1` | a 12-bit coordinate |
+| byte 2 bits 0–3 + byte 3 bits 6–7 | `(b2 & 0xF) \| ((b3 >> 2) & 0x30)` | a 6-bit coordinate term, added to a `*0x40` chunk base |
+| byte 3 bits 0–5 | `& 0x3F` | a 6-bit column, `chunk*0x40 + column` |
+| byte 5 bit 7 | `& 0x80` | gate flag — when set the `0xA6` broadcast is suppressed |
+
+So "rotation" is not a field: what the earlier note called rotation is the 12-bit
+coordinate at byte 1 plus the high nibble of byte 2. `0x9C` carries this record at
+bytes 12–23 and `0x9D` at bytes 12–19; both are fixed-size, 24 and 20 bytes.
 
 On success the server sends an inventory update `0x90`. On failure it sends a
 `0x95` rejection whose reason byte is the last byte of the record.

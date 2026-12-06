@@ -57,18 +57,56 @@ reliable packet arrives it looks the sequence number up in that table:
 
 ## Resend timing and the drop condition
 
-**The drop in `0x49F3A0` is not a retry counter.** It is a **64-deep per-slot `u16`
-ring**: a write pointer at `+0x27D0`, a peer pointer at `+0x2790`, and storage of
-exactly `0x790` bytes — 8192 bytes total.
+**The drop in `0x49F3A0` is not a retry counter, and there is no ring pointer.**
+The reliable-sequence tracker (base = the callback sub-object at `owner + 0x5434`)
+is three contiguous arrays:
 
-The slot is dropped through vcall `+0x17C` **when the write index catches the peer
-pointer**. It happens silently, with no reason packet.
+| Offset from base | Size | Meaning |
+|---|---|---|
+| `+0x790` | `0x2000` | ack window: 64 slots × 64 sequences × `u16`, indexed `slot*0x40 + seq` |
+| `+0x2790` | `0x40` | per-slot **limit** byte — the value the counter must reach before the peer is dropped |
+| `+0x27D0` | `0x40` | per-slot 6-bit receive counter, incremented and stored on every reliable receive |
 
-**Nothing in the dump advances the peer pointer.** That is the single largest
-unresolved item in the reliable layer: without an advancer the ring would eventually
-disconnect every client, so either the drain that replays reliable packets from the
-dedupe lists is unlocated, or something else moves it. Until that is found, the exact
-drop timing cannot be reproduced.
+`0x790 + 0x2000 = 0x2790` and `0x27D0 - 0x2790 = 0x40`, so the three arrays abut
+exactly: this is one block, not a pointer plus a ring.
+
+The handler is `FUN_0049F3A0` (171 bytes; the client twin `FUN_0051C880` is
+byte-identical), called from the receive pump `0x49C710` through callback-vtable
+slot `+4`:
+
+```
+bVar2 = *(byte*)(this + slot + 0x27D0) + 1 & 0x3F;      // per-slot counter, 6-bit
+*(byte*)(this + slot + 0x27D0) = bVar2;
+if (bVar2 == *(byte*)(this + slot + 0x2790)) {          // counter reached the limit
+    (**(code**)(*(int*)(this + -0x5434) + 0x17C))(slot); // → drop the peer
+    return;
+}
+*(short*)(this + (slot*0x40 + bVar2)*2 + 0x790) = param_7;  // ack-window store
+if (1 < param_2) FUN_004A6C30(param_1, param_7);            // queue the ack owed
+```
+
+The slot is dropped through vcall `+0x17C` when the counter equals the limit. It
+happens silently, with no reason packet.
+
+**An earlier note called `+0x2790` a "peer pointer" and `+0x27D0` a "write
+pointer". Both readings are wrong.** `+0x2790` is read exactly twice in either
+binary (`server:117563`, `client:207975`), both times as a byte, and no
+decompiled code ever writes it — its initial value comes from zero-initialisation
+of the callback sub-object, so the effective default is `0`, i.e. the peer is
+dropped once its 6-bit counter wraps back to zero (the 64th reliable packet on a
+slot) unless something outside the decompiled text raises the limit. With that
+reading the old open question dissolves — "nothing advances the peer pointer" was
+never a gap, because there is no pointer; the counter wraps modulo 64 by
+construction. The residual unknown is only where the non-zero limit comes from,
+which is unverified.
+
+**The reliable peer address is not stored as a pointer anywhere.** It is a value
+cached in two places: the `sockaddr` at `owner + 0x55C4 + slot*0x10`, recorded by
+the connect handler `0x49F450`, and its copy in the 0x14-byte queue node at
+`queue + 0x14 .. +0x20`, latched on the first message queued to that peer. The
+emitter `FUN_004A6E70` rebuilds the datagram from those four dwords and hands it
+to the tick's `sendto`; the raw emitter is `FUN_0049C640` with exactly one caller,
+the admin kick broadcast.
 
 ## Retry limit
 
