@@ -93,15 +93,17 @@ emitter inserts it at cell `origin + 4, origin + 4` through world vtable
 **TownManager vtable is at `0x52B0A4`**, with 53 slots. It **derives from
 Conversation**: the constructor first plants the Conversation vtable at `+0x10`,
 then overwrites both `+0` and `+0x10` with the TownManager vtable. It overrides
-the two conversation callbacks — `+0x04` becomes `0x4E4CC0` (`return 35`, so the
-chain always succeeds) and `+0x08` becomes `0x401C30` (`return 0`, so replies
-with gate bit 1 set are never auto-available for towns).
+the two conversation callbacks with `0x4E62A0` (execution) and `0x4E6860`
+(availability) — both decoded below. An earlier pass reported these as
+`0x4E4CC0` and `0x401C30` with constant return values; that was wrong, and the
+"replies with gate bit 1 are never available" conclusion it produced is wrong
+with it.
 
 | Offset | Field |
 |---|---|
 | `+0x04` | `u16` id |
 | `+0x08`, `+0x0C` | the kind-to-object registry the resolver walks |
-| `+0x10` | nested Conversation with **36 hardcoded entries** — a builder or trade menu |
+| `+0x10` | nested Conversation with **36 hardcoded entries** — the labyrinth/quest dialogue |
 | `+0x24`..`+0x2C` | vector of 8-byte `{kind byte, object pointer}` records, 8 slots |
 | `+0x40`..`+0x1B8` | **8 NPC name slots, 0x30 bytes each** |
 | `+0x1C0` | the 0x30-byte town name |
@@ -119,9 +121,67 @@ names. The emitter passes the pattern's MT19937 state buffer as the RNG, which i
 why that seed turned out to be consumed after all.
 
 The town emits nothing by itself. All dialogue output is the shared emitter's
-packet `0xB7`, and because the town's node-execution callback is constant-true,
-a town conversation node is a pure "show menu" — its reply values are ids the
-client interprets.
+packet `0xB7`, and because the town's node-execution hook is a scripted router
+rather than a constant-true stub, a town node is a live dialogue step.
+
+### What the values mean
+
+**The node id and the reply values are `dialogue<N>` string ids in `strings.xml`.**
+`dialogueN` is the only numbered string family spanning ids 3 to 130 — items are
+`item*`/`arrow*`/`pomesor*`, quests are `quest*`/`questfind*`, HUD labels are
+`hud*` — so no item or block-record interpretation applies. The node id is the
+NPC's line and the value is the player's reply line, sharing one interleaved id
+space from `0x37` to `0x82`.
+
+The 36 entries are the **"bearded stranger" labyrinth quest**, not a shop:
+
+- nodes `0x39`-`0x65` = the stranger's labyrinth exposition (`dialogue55` "There is an old
+  labyrinth below the town…")
+- nodes `0x69`-`0x6E` = the five greeting variants ("Don't sneak up on me like that!",
+  "Hello there.", "Greetings.", "Good day.", "Nice night we're having, isn't it?")
+- nodes `0x70`/`0x71` = the town-job refusals ("I have everything under control…",
+  "Thank you, but someone is already helping me out.")
+- nodes `0x73`, `0x81`, `0x82` = the sick NPC pair ("I'll wait here.", "I don't feel so
+  great.", "Feel better soon.")
+
+The only trade-related line in the whole tree is `0x51` (`dialogue81`, "Let's
+trade.") and it is a gated terminal action, not a shop menu.
+
+### The two hooks replace the base defaults
+
+Base Conversation is `+0x04 → return 1` (always execute) and `+0x08 → return 1`
+(every reply always visible). The town overrides both, on the Conversation
+sub-object at `town + 0x10` (vtable `0x52B17C`), with `this - 0x10` recovering the
+TownManager.
+
+**`0x4E6860` — availability.** A four-state switch on the reply's gate argument;
+everything else returns 0, i.e. hidden. Only **4 of ~40** replies are conditional:
+
+| Gate arg | Condition | Reply |
+|---|---|---|
+| 0 | player-state int at `+0x24` **== 14** | `0x66` "How can I note down the combination?" |
+| 1 | same int **== 15** | `0x69` "About that, where is the labyrinth entrance?" |
+| 2 | the talking NPC is at town registry **slot 0** | `0x51` "Let's trade." |
+| 3 | the talking NPC is at town registry **slot 1-7** | `0x6F` "Is there anything I can help you with?" |
+
+So town menu entries *are* gated, but sparingly — slot 0 is the quest/shop NPC and
+slots 1-7 are townsfolk, which is how the same reply list serves both.
+
+**`0x4E62A0` — execution.** An 8-case dispatcher on the entry's action byte that
+rewrites `*nodeIndex` and performs side effects, returning 0 only when the NPC
+cannot be resolved:
+
+| Case | Effect |
+|---|---|
+| 0 | route by NPC registry slot: slot 0 → #9 if `town+0x224` is set, else player-state `+0x24` 12 → #13, 13 → #19, 14-17 → #22, ≤11 → #0; then the shared tail (waiting player → #34, hurt player → #35, distant player → #26, else a random greeting #27-#30) |
+| 1 | set `town + 0x224 = 1` |
+| 2, 3 | quest-state transitions on the player-state counter: if `+0x24` is 11 or 12, toggle the bool at `+0x2C`, clear `+0x30`/`+0x34`, set `+0x50 = 1` |
+| 4 | distance-to-centre check plus a player sound, `*extra = 6` |
+| 5 | `FUN_00401A00` end-of-conversation cleanup including the 30-item inventory sync — **this is where "Let's trade." opens the trade UI** |
+| 6 | town job: if the per-member dword `+0x1F0 + slot*4` is 0, start a job through `FUN_00401380` with a random type 1/3/4/5 and set the cooldown to 600 |
+| 7 | `FUN_00497440` — the "Follow me." close-out |
+
+CrashSiteManager's hook (`0x441310`, 5 actions) is the same design with fewer steps.
 
 ### The 36 town entries
 
