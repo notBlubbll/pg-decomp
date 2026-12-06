@@ -97,16 +97,16 @@ The server acts only on the IDs listed here and in the section above. See
 | `0x92` | 8 | Drop item | `[92][3 bytes][count:u16][slot:u8]` |
 | `0x93` | 6 | Select hotbar slot | `[93][3 bytes][slot:u8]` |
 | `0x94` | 8 | PlayerAction94 | not yet decoded |
-| `0x98` | 20 + 2 per point | Blueprint outline | base X, base Z, two 12-bit values, point count, point offsets |
-| `0x99` | 20 | Blueprint place | two 12-bit values from bytes 14 to 16 |
+| `0x98` | 20 + 2n | Blueprint outline | base X i32 @4, base Z i32 @8, two 12-bit values across bytes 14–16, count `p17 & 0x3F`, then n delta pairs |
+| `0x99` | 20 | Blueprint place | same 14–16 packing repacked as `[u16 B][u16 A]`; bytes 17–19 must all be zero |
 | `0x9C` | 24 | Block request | `[9C][3 bytes][chunk:8][record:12]` |
 | `0x9D` | 20 | Block request, second form | `[9D][3 bytes][chunk:8][record:8]` |
 | `0xA1` | 6 | Use held item | `[A1][3 bytes][arg:u16]` |
 | `0xA4` | 6 | Equipment or item combination | `[A4][3 bytes][mode:u8]` |
 | `0xA7` | 6 | Set player byte | `[A7][3 bytes][value:u8]` |
 | `0xAB` | 6 | View distance | `[AB][3 bytes][distance:u8]`, clamped to 6 to 8 |
-| `0xB0` | 20 | Spawn or enter vehicle | base coordinates, two packed bytes at offsets 16 and 17 |
-| `0xB1` | 8 | Move item into container | `[B1][3 bytes][item:u16][slot:u16]` |
+| `0xB0` | 20 | Blueprint paste | box origin + 6-bit extents, 2-bit orientation; **not** a vehicle packet |
+| `0xB1` | 8 | Move item into container | `[B1][3 bytes][destContainerId:u16][srcSlot:u16]` |
 | `0xB8` | 6 | Use item | `[B8][3 bytes][item:u16]` |
 | `0xB9` | 8 | Use item with action | `[B9][3 bytes][item:u16][action:u8]` |
 
@@ -249,13 +249,19 @@ copies a byte out of the packet that triggered it, and the client consumes it as
 
 | Incoming packet | Byte echoed into `0x95[4]` |
 |---|---|
-| `0x85` block place, immediate path | packet byte 12 |
-| `0x85` deferred path (tick revalidation) | record byte 12, i.e. the same original packet byte 12 |
+| `0x85` block place, immediate path | **packet byte 16** |
+| `0x85` deferred path (tick revalidation) | record byte 12, which holds the same packet byte 16 |
 | `0x86` interact / harvest | packet byte 16 |
 | `0x8E` action with held item | packet byte 18 |
 | `0x8F` place / target action | packet byte 14 |
 | `0x9C` block hit/break | last byte of the block record (byte 23) |
 | `0x9D`, second form | last byte of its record (byte 19) |
+
+**Correction:** an earlier version of this table gave packet byte 12 for both `0x85` paths.
+That came from reading `param_1[3]` as the echo source; the dispatcher actually passes
+`local_1e0 = param_1[4]`, i.e. bytes 16–19, and casts it to a char — so the echoed byte is 16
+on both paths. The same dword supplies the deferred path's predicted-sequence compare, which
+takes its high byte (byte 17).
 
 So an emulator must echo the *same byte position* the real server does, or the client will
 fail to match and cancel the wrong outstanding request. Two emitter origins exist in total:

@@ -653,3 +653,159 @@ checks pending node index bounds, and when `entity + 0x21` is set it clears
 The argument word of `0xA1` and the mode table of `0xA4` are both settled:
 the `0xA1` word is unused by the handler, and modes 0 to 7 of `0xA4` match the
 published table. See [`../game/combat.md`](../game/combat.md).
+
+
+## Inbound payload field maps
+
+Byte offsets below are **packet offsets** (byte 0 is the opcode; bytes 1-3 are unused padding
+except where noted). Every entry was read from the handler body and, where the handler only
+forwards, into the callee it forwards to.
+
+### `0x85` block placement, 20 bytes
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4..7 | i32 | box origin X, integer world blocks |
+| 8..11 | i32 | box origin Z, integer world blocks |
+| 12 | u8 | high part of a 12-bit Y |
+| 13 | u8 | low nibble extends that Y to 12 bits; high nibble `== 1` selects extent 2, otherwise 1 |
+| 16 | u8 | the byte echoed into `0x95[4]` on rejection |
+| 17 | u8 | predicted server sequence; compared against the dispatcher's sequence byte, delta must be 1..39 or the request takes the deferred path |
+| 14, 15, 18, 19 | — | not used for geometry |
+
+**The coordinates are integer block origins, not 1/64 fixed point.** An earlier note here said
+otherwise; that is refuted by the validator, which compares them as block cells.
+
+All ten rejection conditions come from `FUN_004C33B0`: null player or world, dead (HP word at
+`player+0x58 == 0`), held-item gate (record byte 0 must be 1 for the main path), squared
+distance to the target box greater than 100.0, the LOS/budget compare `ROUND(dist*100) >
+itemBudget`, placement permission or occupancy (`FUN_004EE3D0` / `FUN_004EE620`), and
+interference with another player (`FUN_004EE750`). Success consumes count/durability, builds a
+`QuestEventPlacedBlocks` record and syncs inventory through `0x90`.
+
+### `0x86` interact / harvest, 20 bytes
+
+Same coordinate and Y packing as `0x85`, but the extent comes from **bit 4 of byte 13 only**.
+The type override is pinned at instruction level to **bit 5 of byte 13**: when set it forces
+held-item type `-2` and takes the substitute value from **byte 14**, which is then handed to
+the collectible-enumeration helper. That makes the harvest key client-forgeable, which is worth
+knowing before shipping anything.
+
+Because the extent can only be 1 or 2, the three "span less than 3 per axis" gates are
+**vacuous** — they can never fail. A single echo source exists: byte 16.
+
+### `0x8E` action with held item, 24 bytes
+
+The derived byte stored at `player + 0x316` is computed from bytes 8, 10, 12, 14, 15 and 16
+plus the held-item type byte. Byte 13 is provably never extracted. Byte 18 is the `0x95` echo
+tag. Caveat worth carrying: the callee behind vtable `+0x94` returns nothing yet its result is
+tested, so the branch it guards cannot be relied on.
+
+### `0x8F` place / target action, 20 bytes
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 4..11 | 2 × i32 | grid-base dwords, multiplied by 64 inside the place action |
+| 12 | — | low part of a 12-bit coordinate |
+| 13 | — | a `0x8000` flag, set or cleared |
+| 14 | u8 | the `0x95` echo tag |
+
+The callee `0x4C2E30` gates on held-item kind `== 3` with a type match and squared distance at
+most 100.0, then replies `0x90`.
+
+### `0x91` / `0x92` / `0x93`, verified
+
+`0x91` (8 B) is `[count:u16][src:u8][dst:u8]` → vtable `+0xAC` → `FUN_004C4810` move-or-swap,
+dirtying both slots and force-flushing a `0x90`. `0x92` (8 B) is `[count:u16][slot:u8]` with
+byte 7 unused → vtable `+0xB0` → `FUN_004C4E20` drop, gated on alive state with a hotbar-band
+rule for types 5 and `0x37`. `0x93` (6 B) carries a slot byte clamped by `cmp al,9 / ja` to
+**0..9** → vtable `+0xB8` = `FUN_004C5450`, the hotbar selector; it never reaches the
+conversation opener.
+
+### `0x98` blueprint outline, 20 + 2n
+
+Base X `i32` at offset 4, base Z `i32` at offset 8, two 12-bit values packed across bytes
+14–16 with a nibble split at byte 15, and a point count of `p17 & 0x3F` — **more than 32 points
+is a silent drop**. Bits 6–7 of byte 17 carry a consumed mode argument; an earlier note said
+this byte had to be zero, which is wrong. The n following pairs are `(i8 dx, i8 dz)` deltas fed
+to a polygon builder that dedupes, rejects collinear and self-intersecting input, and caps at
+32. It commits through owner vtable `+0xC8` into an outline record on the **player** at
+`+0x234`/`+8`/`+C` — not into the world's blueprint buckets at `world+0x3CC`, and not as an
+entity.
+
+### `0x99` blueprint place, 20 bytes
+
+Repacks the same 14–16 values into `[u16 B][u16 A]`. Bytes 17–19 must all be zero — that is the
+`arg3 == 0` gate in `0x4C2910`. It rebuilds the outline's 16-byte footprint records via
+`FUN_00438EA0` and stores A and B into the persistent outline record. No world mutation, no
+reply.
+
+### `0x9F` state update, 8 bytes — accepted and ignored
+
+Byte 4 plus the `u16` at bytes 6–7 form the dedupe key, inserted with the slot into a list at
+`dispatch + 0x3414`. A dump-wide census finds exactly three references to that offset — the
+constructor's init, the handler's load and the loop bound — and **no reader anywhere**. The
+list is write-only state.
+
+### `0xA0` block place or destroy, 16 bytes
+
+Offset 4 is a `u32` coordinate, offset 8 a **float reach**, offset 12 a `u16` coordinate, and
+offset 14 bit 0 is the place-or-destroy selector. Byte 15 is provably unused. The raycast clamps
+reach at 121.0 squared inside `0x4C3EE0`. This opcode never emits `0x95`; it replies `0x90`.
+
+### `0xA1` use held item, 6 bytes — the payload word is dead
+
+Verified directly because two readings disagreed. Owner vtable `+0xA4` resolves to
+`FUN_004C45B0` (576 bytes), whose signature takes the packet's `u16` as `param_1` — and
+**`param_1` appears exactly once in the entire function, in the signature**. The only argument
+used is `param_2`, the slot, which builds the float passed to `vtable+0x5C` to resolve the
+player. So behaviour is determined entirely by the held-item type, which must be one of
+`{5, 2, -2, -3, -4, -5}`; anything else is silently ignored. An emulator can send zero in that
+word without changing observable behaviour.
+
+### `0xA4` combination, 6 bytes
+
+Only byte 4 matters: it selects the recipe inside `FUN_00484F80` over the equipment records at
+`player + 0x193` and `+0x19A`. Byte 5 is unused, and a `0x90` is sent only when a recipe matches.
+
+### `0xA7`, 6 bytes
+
+Byte 4 is stored raw at `player + 0x316` — the same field family as `0x8E`, though the two
+handlers reach it through different slot tables, which is flagged rather than reconciled. No
+clamp, no reply. A consumer does exist: `FUN_004AA090` branches on values 0 and 1 and applies a
+`v*3 + 2` scaling.
+
+### `0xB0` blueprint paste, 20 bytes — not a vehicle packet
+
+The box comes from a start X/Z plus 6-bit extents computed as `(p & 0x3F) + 1`, with a 2-bit
+orientation from `p16 >> 6` and a bool at byte 17 bit 6. Byte 17 bit 7 and bytes 18–19 are
+provably unused. Owner vtable `+0xD0` (`FUN_004C29C0`) requires the held item to be type `0x8C`
+with `byte2 != 0`, an empty destination and a rectangle no side longer than 32; it pastes cells
+via `FUN_004F1F50`, mints an "Untitled" `PatternMetadata`, consumes one item and replies `0x90`
+to the actor only.
+
+This settles a retraction: there is no vehicle or mount path here. The same `+0xD0` slot is what
+quest completion results route through as a blueprint copy count, so the two uses are one code
+path, not two systems.
+
+### `0xB1` move item into container, 8 bytes
+
+The labels were backwards in an earlier note: the `u16` at offset 4 is the **destination
+container entity id**, resolved through the world registry, and the `u16` at offset 6 is the
+**source inventory slot**, required to be below `0x38`. `FUN_004C2D00` forwards only the
+record's first six bytes plus the slot to the receiver's vtable `+0xA0`. Implementers are the
+chest (`ContainerInterface` type 4, name `u_chest`, 30 × 7-byte records at `+0x20`) and the Pot
+family; a Monster's eight-slot secondary table cannot host `+0xA0`. No `0x90` and no inventory
+mutation happens at this level.
+
+### `0xB8` / `0xB9` use item on a target, 6 and 8 bytes
+
+`0xB8` carries a target entity id only, resolved through a lookup that ends at owner vtable
+`+0xD8`; that target's address could not be resolved from `.rdata`. `0xB9` adds an action byte at
+offset 6, which rides in the low word of the second argument to `+0xDC`. The documented
+"action must be below 4, selecting a four-entry table" gate lives inside that unresolved target,
+so it is recorded as reported rather than verified. Byte 7 is staged but its semantics are
+unproven — treat as reserved.
+
+An earlier note called `0xB8` a dismount packet and `0xB9` a rider action. Those were leftovers
+from the retracted mount theory and are deleted.
