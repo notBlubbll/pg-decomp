@@ -55,7 +55,7 @@ does nothing.
 | 8 | `0x49E899` | `0x91` | 8 | move an inventory item between slots | `0x90` |
 | 9 | `0x49E8C7` | `0x92` | 8 | drop an item into the world | `0x90` |
 | 10 | `0x49E8EF` | `0x93` | 6 | select the active hotbar slot | none |
-| 11 | `0x49E91D` | `0x94` | 8 | mount request: entity lookup, proximity gate, then Monster vtable `+0x9C` | `0xB7` to the rider, `0x8D` broadcast |
+| 11 | `0x49E91D` | `0x94` | 8 | activate an object: resolves the entity through a cached resolver filtered on the dead flag, then writes a per-slot interaction triple (`0x2A10`/`0x2A90`/`0x2B90`, state 5). An earlier note here called it a mount request; no consumer of those cells exists anywhere in the dump, so it is effectively bookkeeping | none observed |
 | 12 | `0x49EA12` | `0x97` | 4 | player join: spawns the player | chat "joined the game" |
 | 13 | `0x49EA29` | `0x98` | 20 + 2n | blueprint outline | none |
 | 14 | `0x49EBA2` | `0x99` | 20 | blueprint place | none |
@@ -72,11 +72,44 @@ does nothing.
 | 25 | `0x49F076` | `0xB8` | 6 | use an item by id | none |
 | 26 | `0x49F0DB` | `0xB9` | 8 | use an item by id with an action byte | none |
 | 27 | `0x49F143` | `0xBC` | 16 | movement update: commits two grid cells, randomises facing | `0x96` only when the cell pair changed |
-| 28 | `0x49F16E` | `0xBD` | 4 | owner vtable `+0xE4` with the slot number; **not** the connect path | none |
+| 28 | `0x49F16E` | `0xBD` | 4 | **inert** — see below | none |
 | 29 | `0x49F239` | all others | any | does nothing | none |
 
-All 30 handlers are decoded. behaviour was read from the code; none of it has
-been checked against a running server.
+All 30 handlers are located and their behaviour read from the code; none of it has been
+checked against a running server. **"Decoded" is a stronger claim than the evidence
+supported**, though: several handlers had their size and callee recorded without their
+payload bytes being named. Where a payload is still only described by size, that is stated
+rather than implied.
+
+### `0xBD`: accepted, dispatched, inert
+
+Handler 28 makes one vcall — owner vtable `+0xE4`, which resolves to `FUN_004C2880` (56
+bytes) on the server vtable at `0x52ACC4`:
+
+```c
+if ((byte)slot < 0x40) {
+    if (vtable[+0x60](slot, 0))            // slot liveness
+        if (vtable[+0x5C](slot))           // player object
+            FUN_004ACE60();
+}
+```
+
+**Server vtable slot `+0x60` is a zero stub.** It resolves to `FUN_0044D9B0`, whose raw
+bytes are `32 c0 c2 08 00 cc cc cc` — `xor al,al` / `ret 8` / padding. So the liveness test
+always fails, `FUN_004ACE60` is never reached, and the packet does nothing observable.
+
+Two consequences worth recording:
+
+- An emulator need not implement `0xBD` beyond accepting a 4-byte datagram and ignoring it.
+  It is *not* a connect probe despite its shape, and it is not the connect path either.
+- This independently confirms, from a second call site, that **every path gated on server
+  vtable `+0x60` is dead**. The monster despawn sweep's proximity-survival check was already
+  documented as unreachable for this reason; `0xBD` is a second instance.
+
+One discrepancy flagged rather than merged: slots `+0xE8`, `+0xEC` and `+0xF0` of this same
+vtable all point at `0x501C01`, so the AreaData broadcast attributed elsewhere to "owner
+vtable `+0xE8`" must belong to a *different* object's vtable. That attribution needs
+re-checking before an emulator relies on it.
 
 ## Packet layouts
 
