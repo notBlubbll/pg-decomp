@@ -51,11 +51,11 @@ from the pseudocode.
 | `0x89`, `0x8A` | `0x4A3F50`, `0x49F8F0` | 12 + body | an entity comes into view | one player |
 | `0x8B`, `0x8C` | `0x4A3F50` | 6 | an entity leaves view | one player |
 | `0x8C` | `0x4A4810` | 6 | a player leaves | every other player |
-| `0x8D` | `0x4A43E0` | 9 + n | an entity changes state | the entity's owner |
+| `0x8D` | `0x4A43E0` | 10 + n | an entity changes state | the entity's owner |
 | `0x90` | `0x4A3680` | variable | inventory changes | one player |
 | `0x95` | `0x4A45E0`, `0x4A0310` | 6 | a request is rejected | one player |
 | `0x96` | `0x4A4BA0` | 13 | movement accepted | one player |
-| `0x9B` | `0x4A31B0` | 4 | every 60 seconds | one player |
+| `0x9B` | `0x4A31B0` | 8 | every 60 s and at join — world config seed word | one player |
 | `0x9E` | `0x4A3CA0`, `0x4A3B10` | variable | block update | one player |
 | `0xA2` | `0x4A0310` | 6 | player stat changed (bit 0) | one player |
 | `0xA3` | `0x4A0310` | 6 | player stat changed (bit 1) | one player |

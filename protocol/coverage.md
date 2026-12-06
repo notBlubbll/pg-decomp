@@ -156,8 +156,6 @@ published name rather than a guess:
 
 Still genuinely open, and stated as such rather than guessed:
 
-- The stat behind `0x9B`'s dword is range-checked to 250000..590000 and mirrored raw to the session
-  object, but its game meaning is not named. (`0xA2`'s stat **is** now identified — health.)
 - The `0xA5` blob-offset asymmetry (server copies to 17, clients read 20) is documented but its
   cause is not explained — emit at 20.
 - `0xB9`'s action gate lives behind a target whose address could not be resolved from `.rdata`, so
@@ -170,6 +168,14 @@ Still genuinely open, and stated as such rather than guessed:
   no response timing or reply set can be learned from it here.
 - Two validator/builder size mismatches are documented rather than explained: `0x9A` (validator 22,
   builder emits 21) and `0xA9` (validator 6, builder emits 5). Match the validator when sending.
+
+**Closed since the first audit.** `0x9B`'s payload is named: it is the **world config seed word**
+from `global.klw` field #0, copied raw from `world + 0x148`, not a tick counter or an uptime —
+nothing increments it, and its only functional consumer is the 250000..590000 band gate in the
+region sweep. `0x8D`'s key/tag/gap fields are assigned: the tag at offset 6 is the operation tag
+doubling as the subject entity's variant-1 serializer subop, byte 7 is provably never written by
+any builder branch (uninitialised padding that leaks into the client's subop argument, so send zero
+there), and the length at 8–9 is the measured serialized-blob size gated `< 0x1E8`.
 - `0x8D`'s key/tag/gap fields are structurally decoded but their semantics are not assigned.
 
 **Closed since the first audit.** `0x9E`'s two record kinds are named (0 = `BlueprintMetadata`,

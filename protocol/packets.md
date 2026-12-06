@@ -316,13 +316,29 @@ So an emulator must echo the *same byte position* the real server does, or the c
 fail to match and cancel the wrong outstanding request. Two emitter origins exist in total:
 the shared builder at five call sites, plus one inline site in the tick for the deferred
 `0x85` revalidation path.
-| `0x9B` | 8 | EntityAction9B | `[9B][id:3][value:u32]` |
+| `0x9B` | 8 | WorldSeedSync | `[9B][pad][seq:u16][seed:u32]` — byte 1 is uninitialised padding, bytes 2–3 are the connection sequence word, not an id |
 | `0x9E` | 8 + L | NamedRecordPush | `[9E][00][seq:u16][len:u8][kind:u8][key:u16 echo][text:L]`, L ≤ 47 |
 
 The kind byte now has meanings: **0 = `BlueprintMetadata`** (sent when the player asked with
 `0x8D`) and **1 = `PatternMetadata`** (asked with `0x8F`). It is not an arbitrary tag — it is the
 record's class-id getter, verified as `xor eax,eax; ret` and `mov eax,1; ret` in both binaries
 (client `0x4C3EC0` / `0x4B2170`, server `0x401C40` / `0x47C020`).
+
+The `0x9B` payload is the **world config seed word**, not a tick or an uptime. The builder
+`0x4A31B0` copies `world + 0x148` raw — and the sole writer of that field is the `global.klw`
+load (field #0, described in `game/saves.md` as the seed / world id; the shipped save carries
+`0x000A98AE` = 694,446). No runtime writer advances it, so it is near-constant per world. Its only
+functional consumer is a 250000..590000 band gate in the region sweep, and the client mirrors it
+raw to session `+0x148` and reads nothing else from it. An emulator can treat it as an opaque
+world-seed word; any in-band value preserves the reference behaviour.
+
+The `0x8D` tag byte is the **operation tag doubling as the subject entity's serializer subop**: the
+builder writes it at offset 6 after the fill call, and it is the same value passed as the
+`vtable+0x14(entity, ctx, variant=1, subop)` argument that produces the blob. Byte 7 is
+**uninitialised padding** — no producer writes it in any branch of the builder — but it leaks into
+the client's subop argument, which is formed from packet bytes 6–7 as one `u16`. A strict emulator
+should send the tag in byte 6 and **zero in byte 7**, which is the deterministic equivalent and
+matches every serializer arm that compares small constants.
 | `0xA3` | 6 | PlayerStatChange | `[A3][00][seq:u16][value:u16]` from `player + 0x31C` |
 | `0xA6` | 6 + 2N | EntityList | `[A6][00][seq:u16][count:u8][pad:u8][N x u16]`, N between 2 and 9 inclusive |
 
@@ -428,7 +444,7 @@ so they are not merely cosmetic console output.
 at offset **6**. Stock clients therefore eat the first character of anything sent with the
 "obvious" layout. A replacement server must pad the frame so the visible text lands at byte 6 —
 total frame 134 bytes for a full-length message — or every chat line will be one character short.
-| `0x8D` | variable | EntityStatePush | `[8D][00][seq:u16][key:u16][tag:u8][gap:u8][len:u16][blob ≤ 0x1E8]` |
+| `0x8D` | variable | EntityStatePush | `[8D][pad][seq:u16][key:u16][tag:u8][pad:u8][len:u16][blob ≤ 0x1E8]` — blob at offset 10 |
 
 `0x8D` was listed as "BlockModify" carrying an XYZ coordinate word. **That is wrong on both
 counts.** It is an entity state-change push: a `u16` key taken from `entity + 4`, a tag byte, a
