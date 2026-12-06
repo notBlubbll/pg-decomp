@@ -227,14 +227,27 @@ The boss serializer is `0x4AE890`:
 
 | Variant | Size | Content |
 |---|---|---|
-| 1, subop 1 | 0 bytes | silent |
-| 1 | 14 bytes | |
-| 0, full | 44 bytes | the Creature core, plus a `u8` at `+0x5C` and three `u32` state words |
-| 2, sync | 6 bytes | delta only |
+| 1, subop 1 | 0 bytes | silent — even the core call is skipped |
+| 1 | 14 bytes | the 13-byte Creature core, plus the `u8` at `+0x5C` |
+| 0, full | 44 bytes | the 31-byte Creature core, the `u8` at `+0x5C`, then the `u32` state words at `+0x50`, `+0x54`, `+0x58` |
+| 2, sync | 6 bytes | delta only — the byte and all three dwords are never sent |
 
 **Boss state crosses the wire only on full passes.** The 6-byte sync form carries no
 boss state at all, so a client that only ever receives deltas never learns the
 boss's internal state.
+
+The four state words are now named. **`+0x50` is the phase timer**: it starts at
+0, advances by 50 per tick, clamps at 30000, and its bands are the boss's state
+machine — below 1000 is the settle phase, 1000 to 10999 suppresses drift, above
+11000 is the drifting phase with a re-roll each time it crosses 1000, and exactly
+30000 is terminal, where the tick emits a burst event `{0x3D, +0x5C, 1}` and
+despawns. `+0x54` and `+0x58` are the drift offsets, random floats in ±160
+re-rolled on each 1000-crossing and applied to the boss's target position only
+outside the 1000-to-11000 band. **`+0x5C` is a live sub-state byte** carried into
+that burst as the sub-variant of the scattered object; it is not advanced by the
+tick, so it is a per-instance tag set from the quest side. None of the four is
+health and none is a part mask — health lives in the Creature core, and the boss
+has no parts.
 
 ## Not read in this pass
 

@@ -157,12 +157,40 @@ are six `HUDButton`s in the client's `ClientBlockPlacementManager`, labelled
 `build_slopeout`, `build_slope`, `build_slopein` and `build_auto`. They are build
 mode UI.
 
-**The fight loop** is Monster vtable `+0xB8` = `0x4967E0`. A byte at `+0x186`
-divides ticks so that a quest-tagged monster posts a `QuestEventMonsterTick`
-every 40 ticks, then runs `0x495530` (state broadcast, the `0xB4` family) and
-`0x48AEB0` (the AI step). The boss is replicated by a reliable `0x89`/`0x8A`
-spawn, then by unreliable UDP snapshot section `0x09` carrying the `vtable +0x14`
-blob, and is despawned past 256 units.
+**The verdict is now proven, not just retracted.** `FUN_00497750`, the death
+handler at vtable `+0x140`, contains no part loop of any kind. What it actually
+iterates is three things: a **2-element** 7-byte loot table at `monster + 0xC6`
+(magic byte `0x9A`), a **4-element** stack-local array of 7-byte spawn records at
+`-0x38/-0x31/-0x2A/-0x23` handed to `FUN_004C59F0` as debris with a 300000-tick
+lifetime — where the `rand() % 80` roll lands in the top 40 and **nothing spawns
+at all** — and the single linked-list node at `+0x8`/`+0xC`, which exists so the
+surviving neighbour can be notified. The only other multiplicity on the object is
+a 10-entry ring of 12-byte position records at `+0x108`, a breadcrumb trail with
+head `+0x180 = -1` that carries no state and no death path. So there is no
+per-part HP, no per-part state and no per-part death event anywhere in the boss.
+
+**The fight loop** is Monster vtable `+0xB8` = `0x4967E0`, and it is the single
+driver of the fight: it advances the AI *and* posts the quest event. The byte at
+`+0x186` is a 1-byte tick divider compared against `0x28` = 40, incremented only
+for monsters whose `+0x184` quest tag is non-zero, reset to 0 when it reaches 40,
+and the wrap is what posts `QuestEventMonsterTick`. Untagged monsters never touch
+the byte and never post anything.
+
+The event is posted through `FUN_004F6FC0`, which walks the active-quest list at
+`world + 0x4A4`, matches the monster's tag against `quest + 0x14` on an unfinished
+quest (`+0x21 == 0`), and calls the base advance. If no quest claims the monster,
+the tick falls into a **despawn sweep**: it scans all 64 player slots (world
+`vt+0x60` is-live, `vt+0x5C` slot entity, entity `vt+0x5C` position) and any
+player within 65536.0 squared units — 256² — keeps the monster alive. Only when
+every slot is empty or far away does `FUN_004A5E40` set `+7 = 1` and ask the zone
+to reap it, gated behind the `vt+0x2C` loot query.
+
+On the normal path the tick runs `0x495530` (the state broadcast) and `0x48AEB0`
+(the AI step), unless the byte at `+0x7F` is non-zero, in which case the
+broadcast is suppressed and only that byte decrements — a 20-tick suppression the
+broadcaster itself requests by writing `+0x7F = 0x14`. The boss's *own* tick is
+separate: `FUN_004AEBD0` at vtable `+0xB8` runs the same shared physics mover and
+then advances the phase timer below.
 
 **Arena props** are 0x48-byte quest marker records written into a vector at
 `quest + 0x7C` by `0x47B270` and `0x47B490`. A record carries a 32-byte name at
@@ -177,10 +205,13 @@ entity.
 
 **Death and rewards.** `0x497750` drops loot from the 7-byte record table at
 `monster + 0xC6` (type `0x9A`) and rolls `rand() % 80` into four 7-byte
-world-spawn records. The quest payout is in `0x47A830`: the percent comes from
-quest vtable `+0x2C` clamped to 1..100 (`BossQuest` returns 100), four records
-at `quest + 0x8C` are handed to Player vtable `+0xCC` — which is a no-op stub —
-and then four `0x4AC820` give-item calls run with a ground-drop fallback.
+world-spawn records; the roll is bottom-heavy, with the top 40 (a 60% chance)
+leaving all four records zero and spawning nothing. Each spawned record gets a
+random heading, a velocity of 10.0 plus the boss's own, and a 300000-tick
+lifetime through `FUN_004C59F0`. The quest payout is in `0x47A830`: the percent
+comes from quest vtable `+0x2C` clamped to 1..100 (`BossQuest` returns 100), four
+records at `quest + 0x8C` are handed to Player vtable `+0xCC` — which is a no-op
+stub — and then four `0x4AC820` give-item calls run with a ground-drop fallback.
 
 **Attributes.** `0x482E90` initialises an attribute table with 256 slots of
 52 bytes, and **no slot is named anywhere in the binary**. The five
