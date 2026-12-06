@@ -296,7 +296,12 @@ The kind byte now has meanings: **0 = `BlueprintMetadata`** (sent when the playe
 record's class-id getter, verified as `xor eax,eax; ret` and `mov eax,1; ret` in both binaries
 (client `0x4C3EC0` / `0x4B2170`, server `0x401C40` / `0x47C020`).
 | `0xA3` | 6 | PlayerStatChange | `[A3][00][seq:u16][value:u16]` from `player + 0x31C` |
-| `0xA6` | variable | EntityList | `[A6][id:3][count:u8][pad:u8][count x u16]` |
+| `0xA6` | 6 + 2N | EntityList | `[A6][00][seq:u16][count:u8][pad:u8][N x u16]`, N between 2 and 9 inclusive |
+
+Both ends gate identically on that range, the ids come from `entity + 4` starting at offset 6, and
+the recipient gate is `vtable + 0x60(slot, 1)` **and** `region + 0xCD[slot] == 1`. As with the
+snapshot section, a bad id aborts the whole list rather than skipping that entry. Validator and
+builder agree exactly.
 | `0xA8` | 6 | IndexedStateSet | `[A8][00][seq:u16][value:u8][selector+compare:u8]` |
 
 Byte 4 is the stored value. **Byte 5 does double duty**: its bit 7 selects which of the client's
@@ -307,12 +312,27 @@ with a `+0x26` bias applied on both sides so it cancels), the index comes from `
 `0x526332`, and byte 4 is only stored (`0x52633E`).
 | `0xA9` | 6 or more | ServerQuery | `[A9][id:3][type:u8][pad:u8]` |
 | `0xAC` | 6 | ViewRadiusAck | `[AC][00][seq:u16][oldRadius:u8][newRadius:u8]` — replies to `0xAB` |
-| `0xAD` | 6 | EntityActed | `[AD][00][seq:u16][entityId:u16]` — the full `u16`, used as a lookup key |
+| `0xAD` | 6 | EntityActed | `[AD][00][seq:u16][entityId:u16]` — the full `u16`, used as a client lookup key |
+
+One wording correction from verification: the **recipient slot is an explicit builder argument**,
+not derived from the entity. The payload id resolves on the client through the same accessor the
+entity list uses, and feeds a reaction pass that is suppressed when the entity is already the local
+player's focus.
 | `0xAE` | 6 | OwnerStateSet | `[AE][00][seq:u16][value:u8]` applied to the receiver's own player |
 | `0xAF` | 8 | StatNudge | `[AF][00][seq:u16][value:u32]` — **payload ignored by the client** |
 | `0xB4` | 24 + L | NamedEntityState | `[B4][00][seq:u16][state:4][coordA:u32][coordC:u32][coordB:u16][handles:2][flags:u8][nameLen:u8][tail:2][name:L]` |
+
+**A real builder/receiver skew exists on this packet and is documented rather than smoothed over:**
+the server writes the name at offset 22, while the client stages its copy from offset 24 but then
+*displays* from offset 22. Both ends agree on the length byte and on where the visible text comes
+from, so behaviour matches in practice — but an emulator that copies the server's offsets blindly
+will place the name differently from the reference implementation.
 | `0xB5` | 34 | StateRecordsBulk | `[B5][00][seq:u16][4 x 7-byte records][u16]` |
 | `0xB6` | 6 | StateRecordsClear | `[B6][00][seq:u16][arg:u16]` — mode-0 arm of what `0xB5` does in mode 1 |
+
+The payload word is **entirely dead client-side**: the handler stores the header and calls the same
+apply function `0xB5` ends with, in mode 0 with no data. On the server it also carries a handler
+word and arms a 10-second timer. Send anything; nothing reads it.
 | `0xB7` | 18 | QuestEvent | `[B7][3 bytes][u32][u32][u32][u16]` |
 
 **`0x9E` was named "BlockUpdate" and is not one.** Neither of its two builders writes a

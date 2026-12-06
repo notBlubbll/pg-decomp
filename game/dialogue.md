@@ -60,7 +60,10 @@ caller — the emitter. No per-player or per-NPC "taken" storage exists.
 Vector helpers: push `0x43BD10`, grow `0x43BD80`, clear `0x43BE00`, reserve
 `0x43BE50`, get entry `0x43BCE0`.
 
-### What the emitter sends — packet `0xB7`
+**What the emitter sends — packet `0xB7`**
+
+This byte map has now been verified from **both** sides: the server emitter's bitmask construction
+and the client handler's consumption agree on every field.
 
 The emitter builds **three parallel bitmasks over the four reply slots**, and they
 go out on consecutive bytes:
