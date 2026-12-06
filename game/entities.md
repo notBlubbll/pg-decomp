@@ -773,12 +773,15 @@ Item lookups go through `0x4FB740`, which checks a cache slot keyed by a byte,
 then scans every connected slot's inventory for an id match, hiding an object with
 `+7 != 0` when its second argument is non-zero.
 
-**Using an item.** `0xB8` is the dismount packet and `0xB9` is a rider action,
-not generic item use. Both carry a `u16` at offset 4, and `0xB9` adds an action
-byte at offset 6 that must be below 4 — that byte is a gate whose four values
-select a four-entry table, not a switch on item type. The vehicle path in
-particular requires the held item's first byte to be `0x8C`; that item is the
-blueprint or pattern item, and the mount itself is packet `0x94`. See "Mounting" above.
+**Using an item.** `0xB8` and `0xB9` act on a **target entity**, not on mounts. Both carry a
+`u16` at offset 4 (the target id) and `0xB9` adds an action byte at offset 6; the documented
+"below 4, selects a four-entry table" gate lives inside a target whose address could not be
+resolved from `.rdata`, so it is recorded as reported rather than verified. Neither packet is a
+dismount or a rider action — those readings were leftovers from the retracted mount theory.
+
+The `0x8C` requirement belongs to **`0xB0`, the blueprint paste**: that handler needs the held
+item to be type `0x8C` with `byte2 != 0` and pastes cells into the world. There is no mount
+system and no vehicle path.
 
 **Container move.** `0xB1` carries a `u16` item id at offset 4 and a
 container slot at offset 6. The item is looked up, then the receiving object's
