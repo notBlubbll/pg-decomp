@@ -59,6 +59,21 @@ The sibling channels differ in width:
 - **`0x06` and `0x07`** (moving, `+0x43` set, `+0x4E` clear, split by `+0x94`)
   send **four** floats: `pos.x`, `pos.z`, `+0x28` and `+0x30`. The Y components
   ride the ushort and flags path rather than these floats.
+
+Three further facts came out of verifying each channel against its client handler:
+
+- **`0x06` has a builder/receiver skew.** Bytes 16–19 are never written by the server builder,
+  but the client reads them into `conn + 0x668`. The bytes also sit in a region the builder
+  composes from two non-adjacent scratch pairs, so their intended meaning is **unresolved and
+  flagged rather than guessed**. An emulator should zero them and not claim to know what they
+  carry.
+- **`0x08`'s light byte has no clamp.** It is computed as `round(v * 255 + 0.5)` and stored, so
+  out-of-range values **wrap** rather than saturate. Reproduce the wrap if you want identical
+  visuals; clamping is a visible difference.
+- **`0x07` is unreachable in normal play**, which independently corroborates the `+0x25` finding
+  elsewhere in these docs: that selector byte is never set on a Player, so the channel that
+  depends on it never fires. The only client-side difference `0x07` would make is setting
+  `conn + 0x66E`, a bit no other channel sets.
 - **`0x05`** (rest, `+0x4E` set) sends a single getPos float plus a ushort and
   flags, and makes **no** call to `0x498470` at all.
 

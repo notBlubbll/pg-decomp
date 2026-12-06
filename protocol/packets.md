@@ -255,12 +255,23 @@ seed, or `0x0B` was sent).
 
 | ID | Size | Name | Layout |
 |---|---|---|---|
-| `0x82` | 6 | EntityDespawn | `[82][id:3][field:u16]` |
+| `0x82` | 6 | Keepalive | `[82][00][seq:u16][connWord:u16]` — **not a despawn** |
+
+`0x82` was listed as "EntityDespawn" here. It is not. It is the **4000 ms reliable keepalive** the
+tick emits per connected slot, carrying a word from the connection object. The client's handler is
+a single instruction that stores the `u16` into its own connection state, with **no sequence check**
+— so it is a liveness ping, not world data. An emulator that omits it may see peers time out; one
+that treats it as a despawn will delete entities every four seconds.
 | `0x83` | 12 | EntityTargetSet | `[83][id:3][target1:u32][target2:u32]` |
 | `0x89` | 12 + body | EntitySpawnBroadcast | `[89][pad][seq:u16][entityId:u16][type:u16][class:u8][pad][bodySize:u16][body]` |
 | `0x8A` | 12 + body | EntityEnterView | identical frame to `0x89` |
 | `0x8B` | 6 | Despawn | `[8B][id:3][u16]` |
-| `0x8C` | 6 | Despawn | `[8C][id:3][field:u16]`, low 6 bits of field = slot |
+| `0x8C` | 6 | Despawn / player-left | `[8C][00][seq:u16][payload:u16]` — payload is an **entity id** for a destroy, but a **slot number** when a player leaves |
+
+The despawn selector is `entity + 7`: clear sends `0x8C` for a plain destroy, set sends `0x8B`,
+where the client additionally calls two vcalls on the entity before destroying it. Note the
+overload on `0x8C` — the same opcode carries an entity id in one case and a slot number in the
+other, so a receiver must disambiguate by context, not by payload shape.
 | `0x90` | variable | InventoryUpdate | sent after an inventory change |
 | `0x95` | 6 | Reject / request-cancel | `[95][uninit][seq:u16][tag][uninit]` — byte 4 **echoes a byte from the originating client packet**, it is not a server-assigned reason code |
 

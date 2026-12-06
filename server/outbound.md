@@ -45,7 +45,7 @@ from the pseudocode.
 | ID | Builder | Size | Built when | Sent to |
 |---|---|---|---|---|
 | `0x82` | `0x4A0310` | 6 | every 4 seconds | each connected player |
-| `0x83` | `0x4A4B10` | 11 | entity target set | one player |
+| `0x83` | `0x4A4B10` | 12 | entity target set | one player |
 | `0x84` | `0x4A33A0` | 5 + 8 per entry | queued updates exist | one player |
 | `0x88` | `0x4A4640` | 5 + text length | chat or server message | every connected player |
 | `0x89`, `0x8A` | `0x4A3F50`, `0x49F8F0` | 12 + body | an entity comes into view | one player |
