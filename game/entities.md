@@ -241,6 +241,59 @@ otherwise `0x8B`, carrying the entity id. It does not reserialize.
 allocates a 92-byte pattern record; the allocator for a live monster is
 `0x410A20`, which requires a world and a free id.
 
+### Marking dead versus freeing
+
+**`entity + 7` is a one-way latch, and marking never frees.** Seventeen distinct
+writer sites were catalogued, all using the same idiom `if (+7 == 0) { … ; +7 = 1 }`:
+
+| Trigger | Site |
+|---|---|
+| explicit kill — the universal killer | `FUN_004A5E40` |
+| Creature-base death hook (pure latch, no drops) | `FUN_0048B870`, Creature vtable `+0x140` |
+| Monster death handler (loot + debris + quest fan-out, then latch) | `FUN_00497750`, Monster vtable `+0x140` |
+| magic projectile age expiry (age 160) and hit-consume | `FUN_004906D0`, `FUN_00490780` |
+| rock / pomesor projectile hit-consume | `FUN_004BD6C0` |
+| bomb timer expiry (3500 ticks) | `FUN_0040EAB0` → the universal killer |
+| peek-eye saturating age (2400 ticks) | `FUN_004A7560` |
+| work-area orphan | `FUN_004EACE0` |
+| container "dump and vanish" — packet `0x98`, scatters its 30 × 7-byte item records as world objects | `FUN_00482B10` |
+| pot burst — scatters its two 7-byte serializer slots | `FUN_004B3E00` |
+| pomesor-zone / respawn-zone completion | `FUN_00479EA0`, `FUN_004BD190` |
+| zone-sweep orphan reap | `FUN_004FC7B0` |
+| four unresolved-region expiries | see findings |
+
+**Players are never killed through `+7`.** Several typed-pointer `+7` "stores" in the
+dump are not this field at all — they resolve to fixture state-byte initialisations at
+`+0x1C` or to wire records, and should not be re-chased.
+
+An entity is freed only by deferred paths: the reap sweep `FUN_004F5310` → server
+`vt+0x158` → `FUN_004FB850` → the class deleting-destructor at `vt+0(1)` → `_free`;
+full removal `FUN_004A3E50` (a 64-viewer strip plus the same destroy); slot
+recycling `FUN_004C22D0`; or container teardown `FUN_00413710` mass-deleting. The
+registry owning the lists is the server object at `+0x1484`, a 0x2664-byte block
+holding id-slot pointers at `+0x188`, the pair list at `+0x3C0`/`+0x3C4`, a tracking
+bitmap at `+0x4D0`/`+0x8D0` and the cell list at `+0x3A8`; cells own their per-container
+entity vectors at `+0x1D6C`/`+0x1D70`/`+0x1D74`, and the companion counter at
+server `+0x158A` tracks entities with id > 63.
+
+**One correction to this page's earlier record.** The network tick's inline
+unlink-free-decrement at `:118527`–`:118538` was described as reclaiming entities from
+the entity list. It is real code, but the list is the **pending-connection queue**, not
+entities: nodes are 20 bytes `{next, prev, slotKey, namePtr, id}` — too small for any
+entity — matched by name and id against live connections, with the count at
+`NetSrv + 0x884C`. `FUN_005016C7` itself is a bare `_free` thunk shared by that sweep
+and every deleting-destructor.
+
+Finally, the latch's reap hand-off is **fixture-only**. Its `vt+0x2C() != 0` gate passes
+for exactly the sixteen fixture, trap and container classes whose override returns 1 —
+BeamTrap, BlockLock, CrushBlock, DisapPlat, Door, PatternFrame, PomesorZone,
+ContainerIface, Lever, Portcullis, Pot, PressurePlate, ProjTrap, PushButton, RespawnZone
+and SpikeTrap. For every other class the override returns 0, so the latch only sets
+`+7` and skips the cell-grid hand-off entirely. The same gate starves the reap sweep's
+alive-branch and the loot-release step of everything non-fixture, so loot and equipment
+release on remove fires only for containers and fixtures — monster drops happen earlier,
+in the `+0x140` death handler, so nothing is lost.
+
 **Movement validation.** The `0xBC` movement handler requires `player + 0x43`
 set, `player + 0x42` clear, `player + 0x8C` clear and `player + 0x58` non-zero.
 

@@ -104,19 +104,48 @@ back-filled after the entity loop. Each entity record is `3 + bodySize` bytes:
 a `u16` entity id, then a version byte, then the body from `vtable + 0x14` with
 variant 2.
 
-**There are two version arrays, and they behave differently.** Both are indexed
-by `owner + slot*16 + viewerIndex`:
+**There are two version arrays, and they behave differently.** Both are laid out as
+`owner + 0x90A8/0xA0A8 + slot*0x40 + viewer`, stride **0x40 per slot** — proved by the
+explicit `iVar6 * 0x40 + 0x90a8` addressing in the builder. An earlier note here said
+`slot*16`; that was an int-pointer-scale artefact and is wrong.
 
-| Array | Behaviour |
-|---|---|
-| `+0xA0A8` | the **emitted sequence**, incrementing by exactly 1 per record and **wrapping** 0xFF to 0 |
-| `+0x90A8` | the **caught-up watermark**, **saturating** at 0xFF with no wrap |
+| Array | Behaviour | Compared? |
+|---|---|---|
+| `+0xA0A8` | the **emitted sequence**, incrementing by exactly 1 per record and **wrapping** 0xFF to 0 | **never** |
+| `+0x90A8` | the **caught-up watermark**, **saturating** at 0xFF with no wrap | yes — strict unsigned `<` |
 
-The watermark is compared against the entity's current version from
-`vtable + 0x10`; when the watermark is behind, the pair is marked dirty and the
-watermark advances by a step. The same saturating add hits the per-visible-entry
-byte at `visible[i] + 4` and a backlog counter near `+0xB0A8`. So `+0xA0A8`
-counts and `+0x90A8` catches up.
+The wrapping array is read, stamped into the outgoing record's version byte, then
+incremented with a 0xFF→0 wrap. It is never compared against anything; any note implying
+a comparison on a version array was conflating it with the watermark. The saturating
+watermark is the one tested: `watermark < tier` marks the pair dirty and advances it by
+a step; `>=` falls through to emit. The same saturating add hits the per-visible-entry
+byte at `visible[i] + 4` and a backlog counter near `+0xB0A8`.
+
+### Two sub-paths, and neither one spawns
+
+The builder selects between two parallel paths by the sign of a ring counter, and an
+earlier note described them as spawn-versus-delta. **That framing is wrong: both emit
+branches call `vtable + 0x14(ctx, variant = 2, subop = 0)`, the world-sync delta
+format.** What differs is bookkeeping, not payload kind:
+
+| | Sub-path A | Sub-path B |
+|---|---|---|
+| selected when | ring counter < 0 | ring counter ≥ 0 |
+| unit worked on | a virtual viewer (`counter + 0x40`) | a real visible-list entry |
+| dirty test | watermark `+0x90A8` | pending byte `visible[i] + 4` |
+| version byte | `+0xA0A8` | `visible[i] + 5` |
+| reset on emit | watermark → 0 | pending byte → 0 |
+
+Both operators are identical in the two paths — strict unsigned `<` for dirty, implicit
+`>=` for emit — so the earlier "one sub-path ambiguity" is moot once they are read side
+by side. Raw bytes confirm path A: `cmp cl,al` / `jb` jumps to the dirty block, and the
+fall-through is the emit block.
+
+`<=` appears in exactly two places, and neither is a dirty test: they are **entry
+gates** comparing a per-slot backlog against the accumulator, skipping a pair while the
+slot's refused-update backlog has caught up with that pair's accumulated lag. Every
+accumulator advance is saturating at 0xFF, and the adaptive step used to advance them is
+the minimum outstanding lag observed.
 
 A bonus section `0x7F` drains a ring: 4-byte entries packed as a payload word, a
 ring index and `0x7F`, with head and tail at `owner + 0x7BC4 + slot` and
@@ -128,10 +157,15 @@ The frame is 6 bytes: an opcode, an uninitialised padding byte, the sequence, an
 the entity id. `0x8C` is chosen when `entity + 7` is zero, otherwise `0x8B`.
 
 **`entity + 7` is a one-way "consumed or expired" latch, and both branches occur.**
-It is set by four writers that share an expire idiom: `0x402410`, `0x4557E0`, a
-function inside `0x467060`, and one before `0x469C10`. Each guards on `+7 == 0`,
-runs a `vtable + 0x2C` predicate, hands off through the manager singleton
-`DAT_0053938C`, and then sets `+7 = 1`.
+Seventeen writers were catalogued in total; the four named here (`0x402410`,
+`0x4557E0`, a function inside `0x467060`, and one before `0x469C10`) are only the
+unresolved-region expiry sites, not the whole set. Each guards on `+7 == 0`, runs a
+`vtable + 0x2C` predicate, hands off through the manager singleton `DAT_0053938C`, and
+then sets `+7 = 1`. The full table — including the universal killer `FUN_004A5E40`,
+both `+0x140` death hooks, every projectile and zone expiry, and the container and pot
+dump-and-vanish paths — is in [`../game/entities.md`](../game/entities.md). Note that
+players are never killed through this flag, and that the `vt+0x2C` gate passes for only
+sixteen fixture classes.
 
 So a marked entity despawns as `0x8B` and an unmarked live one as `0x8C`. An
 earlier note here said the writer was unresolved; it is resolved, and the field is
@@ -252,8 +286,10 @@ has no parts.
 ## Not read in this pass
 
 - The base Entity serializer `0x4BFA00`, which may matter for non-Creature
-  entities.
-- The writer of `entity + 7`.
-- The exact nesting of the dirty and watermark branch; the two byte arrays and
-  their wrap-versus-saturate behaviour are unambiguous, but one sub-path's
-  comparison polarity is not.
+  entities. (Established elsewhere as a 3-byte no-op, with type 0 the only class that
+  does not override `vtable + 0x14`.)
+
+Both items formerly listed here are now closed: the writer of `entity + 7` is
+catalogued in seventeen sites in [`../game/entities.md`](../game/entities.md), and the
+dirty/watermark comparison polarity is settled — both sub-paths use strict unsigned
+`<` for dirty and emit mode-2 deltas; the wrapping version array is never compared.

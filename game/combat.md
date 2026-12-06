@@ -179,11 +179,25 @@ the byte and never post anything.
 The event is posted through `FUN_004F6FC0`, which walks the active-quest list at
 `world + 0x4A4`, matches the monster's tag against `quest + 0x14` on an unfinished
 quest (`+0x21 == 0`), and calls the base advance. If no quest claims the monster,
-the tick falls into a **despawn sweep**: it scans all 64 player slots (world
-`vt+0x60` is-live, `vt+0x5C` slot entity, entity `vt+0x5C` position) and any
-player within 65536.0 squared units — 256² — keeps the monster alive. Only when
-every slot is empty or far away does `FUN_004A5E40` set `+7 = 1` and ask the zone
-to reap it, gated behind the `vt+0x2C` loot query.
+the tick falls into a **despawn sweep** that scans all 64 player slots (world
+`vt+0x60` is-live, `vt+0x5C` slot entity, entity `vt+0x5C` position) and would keep
+the monster alive if any player were within 65536.0 squared units — 256².
+
+**That survival check never succeeds.** The world object's vtable slot `+0x60` is a
+hardcoded-zero stub: `FUN_0044D9B0` is `xor al,al; ret 8`, verified in raw bytes. So
+the is-live call always returns 0, the distance comparison is unreachable, and a
+quest-tagged monster whose quest advance fails is marked dead at the next 40-tick
+divider wrap **regardless of player proximity**. The whole proximity computation is
+dead code in this build. An earlier note here described it as functioning; that was
+read from the decompiled structure without checking whether the callee does anything.
+
+Two related stubs are worth knowing because they silence other documented behaviour:
+world `vt+0x160` is the same zero-returning shape, so every manager-notify call
+through it — including the one the projectile hit handler makes — is a no-op; and
+world `vt+0x130`/`+0x134` are `__purecall`, so the zone sweep's slot-free notify
+would crash if reached (it is guarded). The network server's own `vt+0x60` is real
+and its connection-queue sweep works as designed — the stubs are on the *server*
+object, not the network one.
 
 On the normal path the tick runs `0x495530` (the state broadcast) and `0x48AEB0`
 (the AI step), unless the byte at `+0x7F` is non-zero, in which case the
