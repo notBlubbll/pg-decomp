@@ -553,30 +553,55 @@ Three 81-byte biome strips and four summary dwords are computed at load by
 `0x4D45C0` and written near the end of the object; they are not stored in the
 file.
 
-### Open conflict on `+0x110`
+### Server and client chunk layouts differ by four bytes — resolved
 
-Two client-side readers treat chunk byte `0x110` as a **pointer**, not as the
-start of an inline grid:
+This section previously recorded a conflict on `+0x110` and left it open. It is now settled, and
+the resolution is that **there is no conflict: the two binaries lay the chunk out differently.**
 
-- the surface sampler `0x5A91B0` reads `puVar14[0x44]` — byte `0x110` — and then
-  dereferences the result five times as a layer descriptor (`+0xC` count, then
-  three parallel arrays at `+0x10`/`+0x14`/`+0x18`);
-- the chunk cloner `0x41B030` copies `*(int *)(src + 0x110)` into the
-  destination and then writes a byte inside the pointed-to object.
+The same function exists twice, both **1960 bytes**, once per binary:
 
-The descriptor it expects is a `0x11D4`-byte structure — exactly
-`0x28 + 4*0x400 + 0x100 + boundary table` — whose four parallel `0x400` planes
-hold packed 4-bit values, with presence bitmaps at `+0x1028`/`+0x1108` and a
-`u16` height-boundary table at `+0x1128`. Two functions allocate precisely that
-size and initialise it with a `0x1000`-cell propagation (`0x548FA0` +
-`0x5493C0(..., 0x1000, ...)`).
+- server `FUN_0042D7C0` (server dump line 34978) writes the grids at `+0x110` and `+0x1110`
+- client `FUN_004385A0` (client dump line 41494) writes the identical grids at `+0x114` and `+0x1114`
 
-So the table rows above for `+0x110` and `+0x1110` are **unverified and
-probably shifted**: if `+0x110` is a pointer, the inline grids most likely begin
-at `+0x114`, which is also where the client constructor starts its `0x1800`-byte
-zero fill — and `0x1800` is exactly the two documented grid sizes added together.
-The conflict is recorded rather than resolved: no reader that indexes the grid
-from a verified base offset was located, so neither reading is currently proved.
+```
+35055:  local_630 = (uint *)(param_1 + 0x110 + ((uVar7 - 1 >> 2) * 0x40 + uVar10) * 4);   [server]
+35057:  puVar6 = (uint *)(param_1 + 0x1110 + ((uVar7 - 1 >> 3) * 0x40 + uVar10) * 4);   [server]
+41568:  local_630 = (uint *)(in_ECX + 0x114 + ((uVar4 - 1 >> 2) * 0x40 + uVar10) * 4);  [client]
+41570:  puVar7 = (uint *)(in_ECX + 0x1114 + ((uVar4 - 1 >> 3) * 0x40 + uVar10) * 4);    [client]
+```
+
+Both take their base as a plain `uint`, so these are byte offsets, not dword-indexed ones. The
+client constructor confirms the four-byte shift from the other direction: it nulls the dword at
+`+0x110` and then zero-fills `0x600` dwords starting at `+0x114` (client dump lines 19422–19424:
+
+```
+param_1[0x44] = 0;              // +0x110 — a pointer field, null on construction
+puVar3 = param_1 + 0x45;        // +0x114 — the start of the grid block
+for (iVar2 = 0x600; iVar2 != 0; ...) { *puVar3 = 0; puVar3 = puVar3 + 1; }
+```
+
+`0x600` dwords is exactly `0x1000 + 0x800` — the two documented grid sizes added together — so the
+client's grids run `+0x114 .. +0x1914`, and `+0x110` holds the **pointer to a separate `0x11D4`-byte
+surface/layer descriptor** that `client/rendering.md` documents.
+
+**So the table rows above are right for the server chunk, and shifted by four for the client
+chunk:**
+
+| Field | Server | Client |
+|---|---|---|
+| derived grid, low 8 bits of each block id, `0x1000` B | `+0x110` | `+0x114` |
+| derived grid, high 4 bits of each block id, `0x800` B | `+0x1110` | `+0x1114` |
+| surface/layer descriptor pointer | — | `+0x110` |
+
+The packing also confirms which grid is which, from the shift arithmetic in the same writers: the
+first packs **four cells per dword** (`<< (row & 3) * 8`, one byte each) across 16 row-blocks × 64
+columns × 4 bytes = `0x1000`; the second packs **eight nibbles per dword** (`<< (row & 7) * 4`)
+across 8 row-blocks × 64 columns × 8 nibbles = `0x800`. Together they hold 64×64 cells, each block
+id split low-byte / high-nibble — which is what the table already said, and is now proved at the
+writer rather than inferred from field sizes.
+
+This also fits the documented size difference (server `0x1E9C`, client `0x1EA0`): the client carries
+one extra pointer field ahead of the grids.
 
 ### Biome strips
 
