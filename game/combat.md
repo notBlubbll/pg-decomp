@@ -251,10 +251,89 @@ Quest data reaches the client as packet `0xB7` (18 bytes) and as world events.
 The command interpreter has `quest <id>`, `cancelquest`, `giveitems` and
 `respawn`, and none of them has an admin check.
 
+### There is no separate task system
+
+Town dialogue assigns what earlier pages called a "job" or "task", and those are
+**the same objects as quests**, proven three ways: the factory `0x47B840` builds
+instances of exactly the six quest subclasses; every created object is inserted by
+`FUN_004F6E10` into **`world + 0x4A4`**, the list the dialogue resolver, the event
+fan-out and `cancelquest` all walk; and the fields both descriptions use (`+0x14`
+id, `+0x21` finished, `+0x22` result) are the same fields. The manager's ≤8-slot
+registry is only a *handle* on a quest plus per-slot cooldown bookkeeping.
+
+| Type | Size | Constructor | Class | Dialogue tree |
+|---|---|---|---|---|
+| 0 | 0xC8 | `0x476500` | **MainQuest** | **none** — pure data, the story spine |
+| 1 | 0xB0 | `0x4560F0` | DroppedItemsQuest | eight nodes |
+| 2 | 0xB0 | `0x4791E0` | PatternQuest | two nodes |
+| 3 | 0xD0 | `0x40F360` | BossQuest | four nodes plus terminals; one state dword preset to 1 |
+| 4 | 0xC0 | `0x4BDAB0` | RockThrowQuest | five nodes |
+| 5 | 0xB0 | `0x4464A0` | CreaturePatternQuest | several nodes |
+
+Any other type returns NULL and the creator treats that as failure. Town dialogue
+requests **only types 1, 3, 4 and 5**; type 0 is created solely by world init as the
+spine quest with id 0, and type 2 only by other spawners or save-load. All six share
+a base constructor `FUN_0047A550` planting `Quest::vftable` at `0x527688`, which lays
+out the id at `+0x14`, the name buffer at `+0x60` (17 bytes), the spawned-object
+vector at `+0x7C`/`+0x80`, the timer deadline at `+0x28`, and four reward-record
+enable flags at `+0x8C`/`+0x93`/`+0x9A`/`+0xA1`.
+
+### Completion has exactly two triggers
+
+Only two functions in the image set the finished byte outside the serializer:
+
+1. **`0x47A830`, the evaluator** — its terminal branch writes `+0x22` = the success
+   bool and `+0x21` = 1.
+2. **`0x47AD50`** — force-finish, reached only from `cancel-by-id`, i.e. the admin
+   `cancelquest` command. It forces the result to 0.
+
+There is no wall-clock timer and no per-quest thread. Progress is **event-driven**:
+the global tick posts event types 0, 1 and 5, monster/block/object events post the
+rest, and everything fans out through `FUN_004F6F60`, which walks `world + 0x4A4`
+and evaluates every unfinished quest.
+
+**The time limit is 300 global ticks.** On event type 0 only, the evaluator
+increments the counter at `+0x78`; when it reaches 300 and the quest's id is
+non-zero, the quest fails. The spine quest (id 0) is therefore exempt — it can never
+time out.
+
+When neither success nor fail results, the quest stays open: the attempt counter at
+`+0x24` is stored, a retry deadline is set to `(vtable + 0x14 duration & 0xFFFF) *
+1000` ms, and a scheduling hook runs.
+
+### Rewards are paid during evaluation, not collection
+
+This is the part an emulator most often gets wrong. On success the evaluator:
+
+1. clamps a percent from quest vtable `+0x2C` to 1..100;
+2. has the class fill **four 7-byte resolved reward records at `quest + 0x8C`**;
+3. for each enabled record calls `0x4AC820`, which scans the player's **38 inventory
+   slots of 7-byte records at `player + 0x1A1`** for a free or mergeable stack and
+   adds via `0x4847D0`;
+4. if the item cannot be carried, drops it into the world beside the player at
+   `z + 0.1` through `0x4C58E0`;
+5. notifies through world vtable `+0x134`;
+6. clears the latch flags so the reward is one-shot.
+
+Collection does none of this. `0x401250` (collect-all) and `0x4014C0` (collect-one)
+require `+0x21`, clear `+0x20`, null the registry slot and call the manager's vtable
+`+0xD0` with the result byte — and the quest object itself is **not freed**, it stays
+in the world list as a finished husk until serialization prunes it. What `+0xD0` does
+per manager:
+
+| Manager | Slot `+0xD0` | Effect |
+|---|---|---|
+| TownManager | `0x4E7120` | on success, zeroes that member's assign-cooldown dword immediately, so it can be offered again at once; on failure, nothing |
+| CrashSiteManager | `0x44D9E0` | a 3-byte empty stub — **result dropped** |
+| World object | `0x4C29C0` | consumes the byte as a blueprint copy count, placing that many "Untitled" blueprints (item type `0x8F`) — the only real delivery semantics the result byte ever receives |
+
+Collect-all is opened by the town tick, the crash-site tick and the wildlife-area
+tick; collect-one runs from dialogue execute hooks through the peek-retire helper.
+
 **`0x47A830` is the quest advance function.** It contains **no per-class
 switch**. Everything class-specific is delegated to one virtual call,
-`vtable +0x28` on the quest object, which is the per-class advance predicate.
-The rest is generic bookkeeping: a reward percent clamped to 1..100, four
+`vtable +0x28` on the quest object, which is the per-class advance predicate. The
+rest is generic bookkeeping: a reward percent clamped to 1..100, four
 7-byte reward records written through the player's `vtable +0xCC`, four
 `0x4AC820` calls, a free of the `+0x1F` slot entries, and the clearing of the
 completion bit at `world+0x4D0 + (id>>5)*4` and `world+0x8D0 + id*4`. The

@@ -148,7 +148,7 @@ with it.
 | `+0x04` | `u16` id |
 | `+0x08`, `+0x0C` | pair-table **count** and **array pointer**: each array entry is a pointer to an 8-byte `{ptrA, ptrB}` record, one side being the manager. Sized by the world add-entity path, not the constructor |
 | `+0x10` | nested Conversation with **36 hardcoded entries** — the labyrinth/quest dialogue |
-| `+0x24`..`+0x2C` | vector of **≤8 task/job objects** (8-byte records: kind byte at `+0`, payload pointer at `+4..+7`). Not NPCs — see below |
+| `+0x24`..`+0x2C` | vector of **≤8 quest handles** (8-byte records: kind byte at `+0`, quest pointer at `+4..+7`). The payloads are quest objects, not NPCs and not a separate task type — see [`combat.md`](combat.md) "There is no separate task system" |
 | `+0x40`..`+0x1B8` | **8 NPC name slots, 0x30 bytes each** |
 | `+0x1C0` | the 0x30-byte town name |
 | `+0x1F0`..`+0x20C` | **per-member job cooldown dwords**, decremented every tick by the town tick `0x4E6910`; case 6 requires one to be zero before assigning a job |
@@ -222,7 +222,7 @@ everything else returns 0, i.e. hidden. Only **4 of ~40** replies are conditiona
 
 | Gate arg | Condition | Reply |
 |---|---|---|
-| 0 | player-state int at `+0x24` **== 14** | `0x66` "How can I note down the combination?" |
+| 0 | the spine quest's stage counter (`quest + 0x24`) **== 14** | `0x66` "How can I note down the combination?" |
 | 1 | same int **== 15** | `0x69` "About that, where is the labyrinth entrance?" |
 | 2 | registry index returned by `0x4012D0` **== 0** | `0x51` "Let's trade." |
 | 3 | same index **!= 0** | `0x6F` "Is there anything I can help you with?" |
@@ -230,15 +230,24 @@ everything else returns 0, i.e. hidden. Only **4 of ~40** replies are conditiona
 So town menu entries *are* gated, but sparingly — index 0 is the quest-giver/tradesman
 and 1–7 are townsfolk, which is how the same reply list serves both.
 
+**What the "stage counter" actually is.** An earlier version of this page called `+0x24`
+a player-state field. It is not. Both hooks resolve an object through `0x4F70D0`,
+which walks the active-quest list at `world + 0x4A4` and returns the unfinished quest
+whose 16-bit id at `+0x14` matches — and the value passed is **0**, so it always returns
+the single **spine quest** (`MainQuest`, type 0, created by world init and never
+id-minted). There is exactly one per world, it is not per-player, and it is not the
+Player entity. Every dialogue gate that "routes on the counter" reads that one dword.
+See [`combat.md`](combat.md) for the quest system these objects belong to.
+
 **`0x4E62A0` — execution.** An 8-case dispatcher on the entry's action byte that
 rewrites `*nodeIndex` and performs side effects, returning 0 only when the NPC
 cannot be resolved:
 
 | Case | Effect |
 |---|---|
-| 0 | route by registry index: **0** → #9 if the town busy flag (`town+0x234`) is set, else player-state `+0x24` 12 → #13, 13 → #19, 14-17 → #22, ≤11 → #0; **≠0** → the townsfolk branch. Shared tail: waiting player → #34, hurt player → #35, then `FUN_004E7810` → #26 if the NPC is not facing the player, else a random greeting #27-#30 |
+| 0 | route by registry index: **0** → #9 if the town busy flag (`town+0x234`) is set, else the spine quest's stage counter 12 → #13, 13 → #19, 14-17 → #22, ≤11 → #0; **≠0** → the townsfolk branch. Shared tail: waiting player → #34, hurt player → #35, then `FUN_004E7810` → #26 if the NPC is not facing the player, else a random greeting #27-#30 |
 | 1 | set the town busy flag at `town + 0x234` (hook-relative `+0x224`) |
-| 2, 3 | quest-state transitions on the player-state counter: if `+0x24` is 11 or 12, toggle the bool at `+0x2C`, clear `+0x30`/`+0x34`, set `+0x50 = 1` |
+| 2, 3 | transitions on the spine quest: if its stage counter `+0x24` is 11 or 12, toggle the bool at `+0x2C`, clear `+0x30`/`+0x34`, and set `+0x50 = 1` |
 | 4 | placement check plus a player sound, `*extra = 6`. Note it does **not** call `FUN_004E7810` — that function has exactly one call site in the image, in case 0's tail |
 | 5 | `FUN_00401A00` end-of-conversation cleanup including the 30-item inventory sync — **this is where "Let's trade." opens the trade UI** |
 | 6 | town job: require registry index ≤ 7, refuse if `FUN_00401490` reports a task already pending, require the per-member cooldown dword (`town+0x1F0 + slot*4`) to be zero, pick a type from `rand() & 0x80000003` normalised to 0..3 mapped to **types 1, 3, 4, 5**, build it through `FUN_00401380`, and set the cooldown to **600** |
