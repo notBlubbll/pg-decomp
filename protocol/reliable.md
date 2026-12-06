@@ -64,11 +64,12 @@ is three contiguous arrays:
 | Offset from base | Size | Meaning |
 |---|---|---|
 | `+0x790` | `0x2000` | ack window: 64 slots × 64 sequences × `u16`, indexed `slot*0x40 + seq` |
-| `+0x2790` | `0x40` | per-slot **limit** byte — the value the counter must reach before the peer is dropped |
-| `+0x27D0` | `0x40` | per-slot 6-bit receive counter, incremented and stored on every reliable receive |
+| `+0x2790` | `0x40` | per-slot **ack-window read pointer** (6-bit) — how far the drain has emitted |
+| `+0x27D0` | `0x40` | per-slot 6-bit receive counter — how far reception has advanced |
 
 `0x790 + 0x2000 = 0x2790` and `0x27D0 - 0x2790 = 0x40`, so the three arrays abut
-exactly: this is one block, not a pointer plus a ring.
+exactly: this is one block. In owner-relative form (the way the code reaches it)
+they are `+0x7BC4` and `+0x7C04`.
 
 The handler is `FUN_0049F3A0` (171 bytes; the client twin `FUN_0051C880` is
 byte-identical), called from the receive pump `0x49C710` through callback-vtable
@@ -77,7 +78,7 @@ slot `+4`:
 ```
 bVar2 = *(byte*)(this + slot + 0x27D0) + 1 & 0x3F;      // per-slot counter, 6-bit
 *(byte*)(this + slot + 0x27D0) = bVar2;
-if (bVar2 == *(byte*)(this + slot + 0x2790)) {          // counter reached the limit
+if (bVar2 == *(byte*)(this + slot + 0x2790)) {          // read pointer lagged → window full
     (**(code**)(*(int*)(this + -0x5434) + 0x17C))(slot); // → drop the peer
     return;
 }
@@ -85,20 +86,35 @@ if (bVar2 == *(byte*)(this + slot + 0x2790)) {          // counter reached the l
 if (1 < param_2) FUN_004A6C30(param_1, param_7);            // queue the ack owed
 ```
 
-The slot is dropped through vcall `+0x17C` when the counter equals the limit. It
-happens silently, with no reason packet.
+The read pointer is advanced on the send side by `FUN_004A1F20`, the per-slot
+reliable packet builder that the network tick `FUN_004A0310` calls once per slot
+(`server:118507`, `server:118845`):
 
-**An earlier note called `+0x2790` a "peer pointer" and `+0x27D0` a "write
-pointer". Both readings are wrong.** `+0x2790` is read exactly twice in either
-binary (`server:117563`, `client:207975`), both times as a byte, and no
-decompiled code ever writes it — its initial value comes from zero-initialisation
-of the callback sub-object, so the effective default is `0`, i.e. the peer is
-dropped once its 6-bit counter wraps back to zero (the 64th reliable packet on a
-slot) unless something outside the decompiled text raises the limit. With that
-reading the old open question dissolves — "nothing advances the peer pointer" was
-never a gap, because there is no pointer; the counter wraps modulo 64 by
-construction. The residual unknown is only where the non-zero limit comes from,
-which is unverified.
+```
+if (readPtr[slot] != counter[slot]) {
+  do {
+    seq  = readPtr[slot];
+    rec  = (u32) (ackWindow[slot*0x40 + seq] | slot | 0x7f0000);   // 4-byte ack record
+    if (0x200 < size + 4) break;                                    // 512-byte payload cap
+    readPtr[slot] = (readPtr[slot] + 1) & 0x3F;                     // ← THE WRITE
+    append(rec); size += 4;
+  } while (readPtr[slot] != counter[slot]);
+}
+```
+
+**So the drop is a window-overflow guard, not a lifetime.** It fires when 64
+received reliable packets have gone undrained on a slot — because `FUN_004A1F20`
+never ran for that peer, or could not keep up under the 512-byte cap. The peer is
+never dropped merely for receiving 64 reliable packets.
+
+**An earlier note called `+0x2790` a "peer pointer", then a "limit byte" with an
+unverified source. Both readings were wrong, and the second one carried the false
+conclusion that a peer is dropped on its 64th reliable packet.** The field is
+written by exactly one site — `FUN_004A1F20`'s `ptr = (ptr + 1) & 0x3F` at
+`server:119352` (client twin `client:209756`) — and it is reached through the
+owner pointer as `owner + 0x7BC4`, which is why a base-relative grep finds only
+the reader. Its initial value is the sub-object's zero-init; nothing a peer sends
+can influence it, so the guard cannot be provoked from the network.
 
 **The reliable peer address is not stored as a pointer anywhere.** It is a value
 cached in two places: the `sockaddr` at `owner + 0x55C4 + slot*0x10`, recorded by
