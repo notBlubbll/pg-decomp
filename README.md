@@ -13,7 +13,7 @@ and no binaries.
 | Folder | Contents |
 |---|---|
 | [`protocol/`](protocol/) | HTTP login routes, the UDP packet table, reliable transport, chunk streaming, entity serialization |
-| [`server/`](server/) | Server function map: vtables, inbound handlers, outbound packets, auth flow, world sync |
+| [`server/`](server/) | Server function map: vtables, inbound handlers, outbound packets, auth flow, world sync, and the ordered join sequence a replacement server must reproduce |
 | [`client/`](client/) | Client function map and the client functions that match each server behaviour |
 | [`hooks/`](hooks/) | How to jump into `pgCore.dll`: addresses, calling conventions, patch points |
 | [`game/`](game/) | Terrain generation, entities and creatures, combat and quests, dialogue and towns, save files and config |

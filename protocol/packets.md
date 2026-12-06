@@ -5,7 +5,9 @@ Packet ID is byte 0. Sizes are the logical size of one packet.
 For the acceptance rules a replacement server must reproduce — coalesced
 datagrams, silent truncation drops, and the `0x80` high-bit split between the
 unreliable and reliable dispatch slots — see [`coverage.md`](coverage.md), which
-audits every opcode against the receive pump's own size table.
+audits every opcode against the receive pump's own size table. For the ordered
+handshake, the client-side gates that cause hangs, and the steady-state
+cadence, see [`../server/join-flow.md`](../server/join-flow.md).
 
 "Dir" shows the direction the packet travels in normal play: C to S is sent by
 the client, S to C by the server.
