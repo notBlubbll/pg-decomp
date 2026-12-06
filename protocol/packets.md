@@ -126,9 +126,30 @@ The server function that builds each of these packets is listed in
 | `0x96` | 16 | PositionNotice | `[96][00][seq:u16][newX:i32][newZ:i32][flag:u8][yaw:u8][2 pad]` |
 | `0x9A` | 22 | WorldRegionData | `[9A][3 bytes][index:u8][3 bytes][u32][u32][u32][u16]` |
 | `0xA2` | 6 | PlayerStatChange | `[A2][00][seq:u16][value:u16]` from `player + 0x58` |
-| `0xA5` | 20 + L | AreaData | `[A5][00][seq:u16][coordB:u16][pad:2][coordA:u32][coordC:u32][len:u8][pad:3][blob:L]` |
-| `0xB2` | 24 | AttributeBulk | `[B2][00][seq:u16][identity:u32 as two u16][4 bytes][4 records as (b12+i, b16+i)][finalise:u8][00]` |
+| `0xA5` | 20 + L | AreaData | `[A5][00][seq:u16][Y:u16][pad:2][X:u32][Z:u32][len:u8][pad:3][blob:L]` |
+
+Axis order is settled: the `u32` at offset 8 is **X**, the `u16` at offset 4 is **Y / up** (a
+blended middle coordinate, excluded from all grid math), and the `u32` at offset 12 is **Z**.
+Values are rounded floats, so emit `round(coord)` in each slot.
+
+**One asymmetry to be aware of rather than reproduce blindly:** the server builder copies its
+blob to offset 17 while both clients' validators and the receiver read offset 20. Emit at 20 —
+that is what a client accepts — but do not assume the two sides agree about where the payload
+starts.
+| `0xB2` | 24 | AttributeBulk | `[B2][00][seq:u16][key:u32 as two u16][seconds:u16][plane1 ×4][plane2 ×4][flags:u8][finalise:u8]` |
 | `0xB3` | 10 | AttributeSingle | `[B3][00][seq:u16][key:u32][valueA:u8][valueB:u8]` |
+
+`0xB2` and `0xB3` are two forms of one setter, `FUN_00481380(mgr, key, valueA, valueB, ctx)`.
+`0xB3` proves the shape unambiguously: its key is the `u32` at offset 4 and its two value bytes
+are the low and high halves of the `u16` at offset 8 — **two separate bytes, not an interleaved
+pair**.
+
+**A correction to this page.** An earlier version described `0xB2`'s eight record bytes as pairs
+`(byte 12+i, byte 16+i)`. That is wrong. The client stages packet bytes 14–17 into one buffer and
+reads the second operand four bytes further, giving **three parallel planes**: state/mode, then
+four `valueA` bytes at 14–17, then four `valueB` bytes at 18–21, under one shared key. Byte 22 is
+the finalise flag; the `u16` at offset 8 is staged but never read by the client. The server's
+emit site is pinned raw at `0x4A163F`–`0x4A176F`.
 | `0xBB` | 16 | BroadcastTrigger | `[BB][00][seq:u16][u32][u32][u32]` — payload ignored by the client |
 
 **Three names on this page were wrong and are corrected here.** An earlier version
@@ -269,9 +290,21 @@ the shared builder at five call sites, plus one inline site in the tick for the 
 `0x85` revalidation path.
 | `0x9B` | 8 | EntityAction9B | `[9B][id:3][value:u32]` |
 | `0x9E` | 8 + L | NamedRecordPush | `[9E][00][seq:u16][len:u8][kind:u8][key:u16 echo][text:L]`, L ≤ 47 |
+
+The kind byte now has meanings: **0 = `BlueprintMetadata`** (sent when the player asked with
+`0x8D`) and **1 = `PatternMetadata`** (asked with `0x8F`). It is not an arbitrary tag — it is the
+record's class-id getter, verified as `xor eax,eax; ret` and `mov eax,1; ret` in both binaries
+(client `0x4C3EC0` / `0x4B2170`, server `0x401C40` / `0x47C020`).
 | `0xA3` | 6 | PlayerStatChange | `[A3][00][seq:u16][value:u16]` from `player + 0x31C` |
 | `0xA6` | variable | EntityList | `[A6][id:3][count:u8][pad:u8][count x u16]` |
-| `0xA8` | 6 | IndexedStateSet | `[A8][00][seq:u16][value:u8][selector]`, bit 7 of byte 5 selects one of two client state bytes |
+| `0xA8` | 6 | IndexedStateSet | `[A8][00][seq:u16][value:u8][selector+compare:u8]` |
+
+Byte 4 is the stored value. **Byte 5 does double duty**: its bit 7 selects which of the client's
+two state bytes to write, and its low 7 bits are what the client compares against its own field
+before applying anything. That was ambiguous in pseudocode and is now settled by raw
+disassembly — the compare reads byte 5 (`movzx ecx,[esp+0x1d]` at `0x526313`, masked `& 0x7F`,
+with a `+0x26` bias applied on both sides so it cancels), the index comes from `shr ecx,7` at
+`0x526332`, and byte 4 is only stored (`0x52633E`).
 | `0xA9` | 6 or more | ServerQuery | `[A9][id:3][type:u8][pad:u8]` |
 | `0xAC` | 6 | ViewRadiusAck | `[AC][00][seq:u16][oldRadius:u8][newRadius:u8]` — replies to `0xAB` |
 | `0xAD` | 6 | EntityActed | `[AD][00][seq:u16][entityId:u16]` — the full `u16`, used as a lookup key |

@@ -156,16 +156,24 @@ published name rather than a guess:
 
 Still genuinely open, and stated as such rather than guessed:
 
-- `0x9E`'s two record kinds (0 and 1) are unnamed anywhere; only their selectors are known.
-- `0xA5`: which quantised coordinate is which axis. Values are rounded floats and the wire
-  order does not match the callback order.
-- `0xA2`/`0x9B`: the stat at `player + 0x148` is only ever reached through a virtual setter.
-- `0xA8`: whether the client's compare reads byte 4 or byte 5 — the builder side is
-  unambiguous, the client pseudocode is not.
-- `0xB2`: the intended semantic pairing of the eight bytes at offsets 12..19, beyond the
-  mechanical `(12+i, 16+i)` interleave the client performs.
-- `0xBB`: the argument to the client's single handler call, lost in the decompilation.
+- `0xA2`/`0x9B`: the stat at `player + 0x148` is only ever reached through a virtual setter, so
+  its game meaning is not recoverable from these dumps.
 - `0x26` MovingPlatform: which getter float feeds which wire slot.
+- `0xBB`: the argument to the client's single handler call, lost in the decompilation.
+- The `0xA5` blob-offset asymmetry (server copies to 17, clients read 20) is documented but its
+  cause is not explained — emit at 20.
+- `0xB9`'s action gate lives behind a target whose address could not be resolved from `.rdata`, so
+  "action < 4 selects a four-entry table" is recorded as reported, not verified.
+- `0xBD`'s routing: the page says it never reaches the dispatcher, yet its handler body sits inside
+  `FUN_0049E0F0`'s span with the other 29 handlers. Either the reliable path jumps into the same
+  switch or one statement is wrong; untraced. Its inertness is certain regardless.
+
+**Closed since the first audit.** `0x9E`'s two record kinds are named (0 = `BlueprintMetadata`,
+1 = `PatternMetadata`, both proven by class-id getter stubs in each binary); `0xA5`'s axes are
+assigned (X, Y, Z); `0xA8`'s compare byte is settled as byte 5 by instruction address; and `0xB2`'s
+eight-byte structure turned out to have no pairing at all — three parallel planes, with an earlier
+description of this page corrected accordingly. `0x94`, `0x89`/`0x8A` and the `0x09` record shape
+were closed earlier.
 
 Closed since the first audit: `0x94` is a **client-to-server** activate-object packet
 (`[94][pad][seq][targetIdLo:u16][action:u8][pad]`), handled for real by the server into a
