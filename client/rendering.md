@@ -260,9 +260,12 @@ the slot:
 0x5B3B6A  call edx                        ; submit
 ```
 
-The renderer's vtable is `0x661E30` (identified by its `+4` slot being the shader loader
-`FUN_0052A500`), and its `+0x10C` slot holds `0x52CDD0` — a small correction to the inherited
-`0x52CC20`, which is a neighbouring function.
+The renderer's vtable is `0x661E2C` (identified by its `+4` slot being the shader loader
+`FUN_0052A500`, the same loader `ClientGUI+0x138` uses), and its `+0x10C` slot holds `0x52CC20` —
+the stride-`0x2C` buffer-upload function, exactly as the slot map above already records. Note for
+future passes: the `0x52A500` value that identifies this vtable sits at `0x661E30`, which is
+`base+4`, not the base itself — reading it as the base shifts every slot by four and silently turns
+`+0x10C` into `+0x110`.
 
 The 44-byte stride is the sum of the documented fields and they add up exactly:
 

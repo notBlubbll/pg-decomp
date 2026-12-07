@@ -484,7 +484,20 @@ target differs (`0x511420` vs `0x494E30`), so the bound is not a client-side inv
 Two slot details worth having, both read directly from the image: slot `+0xD8` is **not** the
 sibling handler — `0x52993C + 0xD8` → `0x004BFA00`, a three-byte `ret 0xc` stub padded with
 `int3` that returns immediately without touching its arguments. And the `0x501C01` filler does
-not appear anywhere on this path.
+ not appear anywhere on this path.
+
+ **What the action values are — reported, not established.** A later pass claimed that actions
+ 0..3 are dialogue-response buttons `response_0`..`response_3`, labelled `dialogue<id>` from the
+ `0xB7` menu, making `0xB9` a dialogue click on a monster rather than anything mount-related. Two
+ things need flagging before that is believed. First, it was reported without instruction-level
+ support, and re-verification *disproved* its companion claim: the class named for entity type 2
+ (`0x529194`, with "slot `+4` = `mov eax,2; ret`") does not resolve — reading that address as a
+ vtable gives `+4 → 0x04508B11` and a garbage `-4` dword, so it is not a vtable and the `Monster`
+ attribution is unconfirmed. Second, it contradicts the mechanism proved above, where the
+ requested action must equal the entity's own byte at `+0x78`; the decoder instead reads that byte
+ as the player's id. Both readings cannot hold. Until one is proved, treat "action = a dialogue
+ response button" as reported. The `0x4F` emit tag remains the stronger corroboration either way,
+ since it is independently confirmed from the `0x8D` side.
 
 Byte 7 of `0xB9` is staged but its semantics are unproven; treat it as reserved.
 

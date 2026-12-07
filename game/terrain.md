@@ -912,5 +912,26 @@ call by `0x46E5E0` in the driver finaliser.
   same number.
 - Which noise field produces the per-cell layer weights, so the six material
   classes can be identified rather than guessed.
+
+### Closed in this pass
+
+**Layer weights are not a noise field.** The six floats tested at `record + 0x34` (`0x4CBB7C`) are
+hardcoded `+1.0`/`-1.0` signs in the 112-byte biome records, not sampled noise. Only layer 3
+(`0x1B`) and layer 1 (`0x06`) are ever positive, chosen by `strip >> 6` into the 4×4 mapping table.
+
+**The permutation shuffle's exact upper bound is `0xFF`** — verified at instruction level:
+`0x4A85EB` loads the bound as an immediate, and the instructions immediately following are a
+textbook Fisher-Yates byte swap (`mov cl,[edi+ebx]` / `mov dl,[eax+ebx]` / `mov [edi+ebx],dl` /
+`mov [eax+ebx],cl`), while the helper `0x4053B0` returns a uniform integer on `[low, high]`
+inclusive, taking the loop index from `[ebp+8]` and `0xFF` in `EAX`.
+
+**Each biome strip byte is a clamped noise sample.** `0x4D45C0` writes 81 bytes — one per cell of
+the 9×9 grid, 81 = 9² — as `clamp(round(noise * 64 + 128), 0, 255)`, reading from three noise
+objects at `this+0x1C`, `+0x20` and `+0x24`.
+
+**`0x526408` is a `BossQuest` class table**, and its `+0x2C` slot — a bare `mov eax,0x64; ret`
+returning the constant 100 — is attributed to the reward percent. My earlier "type plausibly 100"
+reading in the `0x40xxxx` section was an inference from the slot position; the getter carries no
+clamp, so that attribution is not instruction-proven.
 - The per-byte meaning of the three biome strips from `0x4D45C0`.
 - The exact upper bound used by the permutation shuffle.

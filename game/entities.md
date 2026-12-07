@@ -481,9 +481,11 @@ The one table that mixes the stubs with real functions is `0x526408` (12
 slots), installed by two constructors in the `0x40F380`/`0x40F6D0` range. Its
 `+0x00` slot is a construct/reset method that calls the ctor at `0x40F6D0`, its
 `+0x04` is a three-way switch on an argument rather than a getter, and its
-`+0x2C` is a constant getter returning `0x64` = 100 — plausibly this class's
-id, though the slot position differs from the entity classes documented above
-(where the type getter sits at `+0x04`), so that identification is provisional.
+`+0x2C` is a constant getter returning `0x64` = 100 — a bare `mov eax,0x64; ret`
+with no clamp, since attributed to a **reward percent** on a `BossQuest` class
+table. My earlier "type plausibly 100" reading was an inference from the slot
+position and is superseded; the reward-percent attribution is not itself
+instruction-proven.
 
 ### Spawning
 
