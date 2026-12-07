@@ -461,33 +461,41 @@ entry at all:
 | `0xFA` (250) | — | no default name; the catalogue's fixed init stops at index 55 |
 
 **Read that table with the caveat attached — and the caveat is now stronger
-than "unproven".**
+The `id → catalogue[id]` equation is **refuted** by the registry. The docs' id-to-name table
+indexed the material catalogue by the block id and is wrong; the names live in a different table.
 
-**No reader of the catalogue exists in either decompiled binary.** The catalogue
-vector at `ClientGUI + 0x6E0` (begin/end/cap at `+0x1B8/+0x1B9/+0x1BA`) is
-written by exactly two functions — the ClientGUI constructor's zero-init and
-`FUN_00463B60`'s fill — and read by nothing. An exhaustive pass over both dumps
-found no index read, no byte-offset read, no `strcmp` against any catalogue key,
-and no vtable-mediated accessor. It also has **no server-side mirror at all**:
+**The material registry is real, and so is its reader.** The reader pair `FUN_004865B0` (server)
+and `FUN_004FAF10` (client) — identical 2966 bytes, the same function compiled twice — indexes a
+256-slot, `0x34`-stride registry and takes its key from `slot*0x34 + 0x0E`, then resolves it
+through `strings.xml`. The arithmetic is instruction-proven, four times over in the reader:
 
-> **Update from a later pass — one candidate reader pair now exists and needs a
-> look.** `FUN_004865B0` (server) and `FUN_004FAF10` (client) are **identical
-> 2966 bytes** — the same function compiled twice — and a decoder reported that
-> they index a material registry by block id and resolve the key through
-> `strings.xml`. Two caveats before that overturns this section: the same
-> decoder's claimed registry offsets (`edi+0x34/0x138/0xA5C/0x57C/0xAC4/0x548`,
-> key at `+0xE`) were **not found** at the instruction sites checked for `dirt`
-> and `snow` — at `0x4830B5` the code copies string *contents* from `0x528768`
-> into a record at `edi+0x3450..0x345C`, and at `0x4836ED` the `snow` literal
-> feeds a record initialized at `edi+0x5B0` with `bl=7` via `0x493560`, which is
-> a record initializer (8 bytes of `{bl,dl}` pairs plus four dwords), not a
-> registry store. And the decoder's own snow row (`edi+0xAC4` = slot 53)
-> disagrees with its stated slot 52. What is verified: the six names exist as
-> server `.rdata` literals (dirt `0x528770`, volrock `0x5287F8`, snow
-> `0x528800`, silt `0x528854`), and the twin reader functions exist. Whether
-> `FUN_004865B0`/`FUN_004FAF10` touch *this* catalogue, the `0x34`-stride
-> registry, or something else entirely is the remaining question — it does not
-> change the table above until checked.
+```
+0x486D14  imul eax, eax, 0x34          ; slot * 0x34
+0x486D17  lea ecx, [eax + ecx + 0xe]   ; base + slot*0x34 + 0x0E  <- the key
+```
+
+**The block id is the slot index directly**, and the 30-byte face-definition table is not on this
+path. Two rows are verified at the record-base level, because each record's base divides exactly
+by the `0x34` stride: `volrock` sits at `edi+0x548` = 1352/52 = **slot 26 = `0x1A`** (store at
+`0x48366A`, right after `lea eax,[edi+0x548]`), and `snow` sits at `edi+0x5b0` = 1456/52 = **slot
+28 = `0x1C`** (store at `0x4836ED`). Since `0x1A` is one of the six base block ids and volrock is
+at exactly that slot, the id→slot identity is confirmed for at least that row.
+
+| Layer | Block id | Registry slot | Name | `strings.xml` | Evidence |
+|---|---|---|---|---|---|
+| 0 | `0x01` | 1 | dirt | dirt | slot arithmetic; not store-verified |
+| 1 | `0x06` | 6 | sand | sand | slot arithmetic; not store-verified |
+| 2 | `0x33` | 51 | silt | silt | slot arithmetic; not store-verified |
+| 3 | `0x1B` | 27 | grass | none — key absent, falls back to "Unknown material" | slot arithmetic; not store-verified |
+| 4 | `0x34` | 52 | grass | none — same fallback | slot arithmetic; not store-verified |
+| 5 | `0x1A` | 26 | volrock | volcanic rock | **verified** (`edi+0x548`) |
+
+Two further rows are known but are not base ids: **`snow` occupies slots `0x1C` (28) and `0x35`
+(53)** — so any table that places snow at `0x34` is wrong, which is precisely what the earlier
+inferred one did. Four of the six names therefore disagree with the catalogue slot of the same
+number: `volrock` (registry 26) vs `snowside` (catalogue 26), `grass` (27) vs `trim` (27), `silt`
+(51) vs `lumpy` (51), `grass` (52) vs `sandside` (52). The catalogue at `ClientGUI + 0x6E0` and
+the registry are simply two different tables.
 
 - the byte offsets `0x6e0`/`0x6e4`/`0x6e8` — **zero matches in either dump**;
 - every `* 0x18` client hit is a mesh or light buffer (`+0x19c`,

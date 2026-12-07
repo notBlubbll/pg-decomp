@@ -227,6 +227,26 @@ So the classified-entry list is produced, consumed and pruned all inside `0x41C5
 renderer consumes it, which is consistent with the scatter pipeline reading the raw chunk records
 instead.
 
+### The 5-byte run record — decoded
+
+Pass B's four-face run loop writes and reads a five-byte record. The layout is now pinned from
+both the store (`FUN_00523B60`, raw `0x523D34`–`0x523D4B`) and the read (`FUN_0040AE10`,
+raw `0x40AE10`–`0x40AE32`):
+
+| Byte | Content | Producer instruction |
+|---|---|---|
+| 0 | face, 0..3 — also the vector index | `mov [esi],al` |
+| 1 | `u + 0x10` — **u is biased by an additive `0x10`** | `add al,0x10` then `mov [esi+1],al` |
+| 2 | `len - 1` | `dec bl` then `mov [esi+2],bl` |
+| 3 | `v + 0x40` — **v is biased by an additive `0x40`** | `add cl,0x40` then `mov [esi+3],cl` |
+| 4 | `w`, **no bias** | `mov [esi+4],dl` |
+
+The reader walks them with a stride of exactly five (`lea esi,[ecx+ecx*4]`) out of a per-face
+vector at `ctx + 0x30 + face*4`. **The two bases are additive biases, not multipliers** — every
+reader subtracts them, and the producer applies them with `add` immediates. A third offset,
+`0x20` (half the 0..64 square), is applied to the position before the biases, so
+`v = x - 0x20` and `w = y - 0x20`. There are **four** faces, 0..3, at 90° steps, not six.
+
 Still unverified, stated as such: which device slot and stride the upload uses (the `+0x10C` /
 stride-`0x2C` attribution came from the earlier candidate note and was not read).
 
