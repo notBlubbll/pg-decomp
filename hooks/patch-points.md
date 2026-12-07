@@ -216,5 +216,11 @@ the auth-bypass hardpatch. See the section above.
 ## Caveats
 
 Instruction semantics come from disassembly of raw bytes; no runtime validation was
-performed. Any data-driven indirect dispatch reaching the rewritten `0x46E6C0` or the
-orphaned `0x45F6E0` is unverified — a static direct-reference scan found none.
+performed. Any data-driven indirect dispatch reaching the rewritten `0x46E6C0` is
+unverified. `0x45F6E0`, by contrast, is now accounted for: an immediate-and-rel32 scan
+across all four shipped images finds exactly **one caller** — the **unpatched client**, a
+rel32 `call` from `FUN_0046E560` at `0x46E5FD` passing the connection in EAX — while the
+patched client and both servers carry zero references of either kind. The body walks
+pointer slots at `eax+0x9b4…` and clears a `+0x40` byte on each, i.e. it is a HUD-slot
+clearout whose only caller the splice above removed. Orphaned in every patched image,
+and explained.

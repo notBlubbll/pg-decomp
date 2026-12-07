@@ -84,11 +84,18 @@ raw-buf site: push <type>; push <flag>; push <buf>; call 0x46B6E0
 | `0x0E` | 1 | big box: direct-connect reply result 3 |
 | `0x0F` | 0 | VR/video-mode notice pair — `hudvrdirect` and `hudvrerror`, on the connect screen's video-apply path |
 
-Types 7 and `0x0F` are inferred groupings: the type immediate is never consumed
-by the emitter's body, so their semantics come from caller context and message
-family. Neither was touched by the patch — the blocks are byte-identical in both
-binaries, so the type-7 and type-15 emitters were not part of the
-`{2,3,6,8,9} → 0x0A` neutralisation.
+**Resolved:** the grouping comes from the *unpatched client* image, where the immediate IS stored
+— at `[conn + 0xA15]` — and the consuming switch reads it: case 7 enables the create-world panel at
+`+0x9C8`, case `0x0F` enables the VR panel at `+0x9DC`. The patched client replaces that store with
+a NOP/`jmp`, which is why the decompiled dump looks like it never consumes the immediate;
+`orig_server.exe` has no such store at all. So the two "inferred groupings" were never really
+groupings of an unconsumed immediate — they are real panel selectors whose consumer was patched out
+of sight. **One tension remains, recorded rather than resolved:** an earlier pass reported the
+type-7 and type-15 emitter blocks as *byte-identical* across the client pair, which cannot both
+hold with the store being present in the unpatched client and NOPped in the patched one. Whichever
+binary carries the store wins; until the two images are diffed at this site, treat the panel
+selector reading as reported, not settled. The neutralisation itself is unaffected either way:
+these blocks are not part of the `{2,3,6,8,9} → 0x0A` remap.
 
 The site-5 emitter is a **shared tail with a silent skip path**: after a failed
 VR launch, when the byte at `[conn+0x42E]` is set the code jumps past the call

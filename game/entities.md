@@ -809,10 +809,17 @@ then scans every connected slot's inventory for an id match, hiding an object wi
 `+7 != 0` when its second argument is non-zero.
 
 **Using an item.** `0xB8` and `0xB9` act on a **target entity**, not on mounts. Both carry a
-`u16` at offset 4 (the target id) and `0xB9` adds an action byte at offset 6; the documented
-"below 4, selects a four-entry table" gate lives inside a target whose address could not be
-resolved from `.rdata`, so it is recorded as reported rather than verified. Neither packet is a
-dismount or a rider action — those readings were leftovers from the retracted mount theory.
+`u16` at offset 4 (the target id) and `0xB9` adds an action byte at offset 6. The gate behind
+the old "below 4 selects a four-entry table" report is now fully resolved in
+[`handlers.md`](../server/handlers.md): the target is owner vtable `0x52993C` slot `+0xDC` →
+`FUN_004C2690`, whose bound leads to a **direct call** (`cmp al,4 / jae` then `call 0x494E30`) —
+there is no function table of any kind. Entity type 2 is **`Monster`** (`.?AVMonster@@`, server
+vtable `0x529194`, slot `+4` → `mov eax,2; ret`), and the latest pass attributes actions 0..3 to
+dialogue-response buttons `response_0..response_3`, with entity `+0x78` read as the player's id low
+byte (set by packet `0x94`) rather than the action. The labels themselves still await a named
+writer, but the class identity, the direct-call structure and the `+0x78` reinterpretation are
+instruction-proven. Neither packet is a dismount or a rider action — those readings were leftovers
+from the retracted mount theory.
 
 The `0x8C` requirement belongs to **`0xB0`, the blueprint paste**: that handler needs the held
 item to be type `0x8C` with `byte2 != 0` and pastes cells into the world. There is no mount

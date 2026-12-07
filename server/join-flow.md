@@ -110,8 +110,9 @@ would need the unpatched binary decompiled.
 **5. The `0x97` join packet is itself phase-gated.** The builder reads *and clears* a client
 flag, forces the phase byte to 3, and sends through the reliable sender. If the connection never
 reaches the state that arms that flag, `0x97` is never sent, the server never spawns the player,
-and no world data follows. The writer of that flag was not located — carried forward as
-unverified.
+and no world data follows. **Resolved:** the flag is `conn + 0x38`, armed once by the `GameEngine`
+constructor (`mov byte [eax+0x38], 1` at `0x5236C7`); the `0x97` builder only ever *clears* it, and
+the send sits outside that `if` — so the gate is "engine built," not a per-state transition.
 
 **6. Region liveness — `0x84` drives a branch, not a lookup.** The client's `0x84` handler reads
 entries eight bytes at a time, buckets them, allocates a region object on a miss, then branches
@@ -148,7 +149,7 @@ window overflow is a drop, not a kick.
 | `0xAA` nav sync | every 5th tick | reliable |
 | `0xA2` / `0xA3` / `0xAF` | on dirty-mask set, checked each tick pass | reliable |
 | `0xA9` | on change of the tracked player field | reliable |
-| bounded send drains | 50-unit window, unit inferred as ms | mixed |
+| bounded send drains | 50 ms window — same `timeGetTime`-delta clock as the auth timeout | mixed |
 | chunk fragments | whenever the pending list is non-empty | reliable |
 | auth retry / deadline | 500 ms / 20 000 ms original (120 000 patched) | — |
 | player save | 120 000 ms | disk |

@@ -475,24 +475,26 @@ through `strings.xml`. The arithmetic is instruction-proven, four times over in 
 ```
 
 **The block id is the slot index directly**, and the 30-byte face-definition table is not on this
-path. Two rows are verified at the record-base level, because each record's base divides exactly
-by the `0x34` stride: `volrock` sits at `edi+0x548` = 1352/52 = **slot 26 = `0x1A`** (store at
-`0x48366A`, right after `lea eax,[edi+0x548]`), and `snow` sits at `edi+0x5b0` = 1456/52 = **slot
-28 = `0x1C`** (store at `0x4836ED`). Since `0x1A` is one of the six base block ids and volrock is
-at exactly that slot, the id→slot identity is confirmed for at least that row.
+path. Every row of the table below is **store-verified**: each name literal is loaded into `esi`
+immediately before the registry-initializer call at `0x493560`, with the target record base in the
+preceding `lea eax,[edi+OFF]`, and every offset divides exactly by the `0x34` stride. The two that
+were found first anchor the method: `volrock` at `edi+0x548` = 1352/52 = **slot 26 = `0x1A`**
+(store at `0x48366A`) and `snow` at `edi+0x5b0` = 1456/52 = **slot 28 = `0x1C`** (store at
+`0x4836ED`). Since `0x1A` is one of the six base block ids and volrock sits at exactly that slot,
+the id→slot identity holds per-row as well.
 
 | Layer | Block id | Registry slot | Name | `strings.xml` | Evidence |
 |---|---|---|---|---|---|
-| 0 | `0x01` | 1 | dirt | dirt | slot arithmetic; not store-verified |
-| 1 | `0x06` | 6 | sand | sand | slot arithmetic; not store-verified |
-| 2 | `0x33` | 51 | silt | silt | slot arithmetic; not store-verified |
-| 3 | `0x1B` | 27 | grass | none — key absent, falls back to "Unknown material" | slot arithmetic; not store-verified |
-| 4 | `0x34` | 52 | grass | none — same fallback | slot arithmetic; not store-verified |
-| 5 | `0x1A` | 26 | volrock | volcanic rock | **verified** (`edi+0x548`) |
+| 0 | `0x01` | 1 | dirt | dirt | **store-verified** (`edi+0x34`) |
+| 1 | `0x06` | 6 | sand | sand | **store-verified** (`edi+0x138`; literal is `0x528788`, not `0x528790`) |
+| 2 | `0x33` | 51 | silt | silt | **store-verified** (`edi+0xA5C`) |
+| 3 | `0x1B` | 27 | grass | none — key absent, falls back to "Unknown material" | **store-verified** (`edi+0x57C`) |
+| 4 | `0x34` | 52 | grass | none — same fallback | **store-verified** (`edi+0xA90`) |
+| 5 | `0x1A` | 26 | volrock | volcanic rock | **store-verified** (`edi+0x548`) |
 
-Two further rows are known but are not base ids: **`snow` occupies slots `0x1C` (28) and `0x35`
-(53)** — so any table that places snow at `0x34` is wrong, which is precisely what the earlier
-inferred one did. Four of the six names therefore disagree with the catalogue slot of the same
+Snow's two stores are slots 28 (`0x1C`, `edi+0x5b0`) and 53 (`0x35`) — so the old inferred table's
+snow-at-`0x34` row was wrong twice over: block id `0x34` maps to *grass*, and snow's second slot
+is 53, not 52. Four of the six names therefore disagree with the catalogue slot of the same
 number: `volrock` (registry 26) vs `snowside` (catalogue 26), `grass` (27) vs `trim` (27), `silt`
 (51) vs `lumpy` (51), `grass` (52) vs `sandside` (52). The catalogue at `ClientGUI + 0x6E0` and
 the registry are simply two different tables.

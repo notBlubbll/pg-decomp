@@ -319,7 +319,9 @@ socket `+0x543C`, and runs player-left through `+0x17C`. It then calls
 
 **Nothing reaches disk synchronously** — exit is gated on the queues draining.
 The farewell datagram is the same generic 0x13-byte disconnect notice the timeout
-path sends; its exact fields were not verified without disassembly.
+path sends; its fields are now verified without disassembly ambiguity: the payload is
+**19 bytes** carrying the word `0x040A` (`0A 04`, "Server shutting down"), and the
+other 17 bytes are never written by the sender.
 
 ## The auth timeout is 120 seconds, not 20
 

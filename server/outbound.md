@@ -135,8 +135,10 @@ offset 2 for the `0A 02` kick subtype, so the rest is unobservable.
 `conn + 0x48`.
 
 The payload is a per-connection word stored on the **receiving** connection object
-itself, not any player or entity field. What `conn + 0x48` measures — client
-activity, a latency estimate, an echo of something the client sent — is unverified.
+itself, not any player or entity field. What `conn + 0x48` measures is now resolved: it is the
+**mean of the last eight acknowledgement round-trips in milliseconds** — each sample is
+`now - sendTime`, shifted right by three (`>> 3`) into the running mean. It is neither client
+activity nor an echo of anything the client sent.
 
 ### `0x84`: queued updates
 

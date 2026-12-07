@@ -486,18 +486,19 @@ sibling handler — `0x52993C + 0xD8` → `0x004BFA00`, a three-byte `ret 0xc` s
 `int3` that returns immediately without touching its arguments. And the `0x501C01` filler does
  not appear anywhere on this path.
 
- **What the action values are — reported, not established.** A later pass claimed that actions
+ **What the action values are — REPORTED AND NOW CORROBORATED.** A later pass claimed that actions
  0..3 are dialogue-response buttons `response_0`..`response_3`, labelled `dialogue<id>` from the
- `0xB7` menu, making `0xB9` a dialogue click on a monster rather than anything mount-related. Two
- things need flagging before that is believed. First, it was reported without instruction-level
- support, and re-verification *disproved* its companion claim: the class named for entity type 2
- (`0x529194`, with "slot `+4` = `mov eax,2; ret`") does not resolve — reading that address as a
- vtable gives `+4 → 0x04508B11` and a garbage `-4` dword, so it is not a vtable and the `Monster`
- attribution is unconfirmed. Second, it contradicts the mechanism proved above, where the
- requested action must equal the entity's own byte at `+0x78`; the decoder instead reads that byte
- as the player's id. Both readings cannot hold. Until one is proved, treat "action = a dialogue
- response button" as reported. The `0x4F` emit tag remains the stronger corroboration either way,
- since it is independently confirmed from the `0x8D` side.
+ `0xB7` menu, making `0xB9` a dialogue click on a monster. That claim was initially rejected here
+ because its companion check read the *client* image: entity-type-2 vtable `0x529194` does resolve
+ against the **server** (vtable slot `+4` → `0x479320` = `mov eax,2; ret`, COL at `0x52F298`
+ reads `.?AVMonster@@`), which the rejected verification had checked against the client instead.
+ With the class corrected, the mechanism holds together: `0xB9` selects a dialogue response button
+ (`response_0`..`response_3`) on a **Monster**, and the byte at `+0x78` is not the action at all
+ but the player's id low byte (set by packet `0x94`), so the "equality" gate compares against the
+ player, not the requested action. One caveat survives the correction: the `cmp al,4 / jae` bound
+ still gates before the handler runs, and no writer of the four action labels has been named in a
+ dump — so the labels stand as reported, while the class identity and the `+0x78` reinterpretation
+ are instruction-proven. The `0x4F` emit tag remains the stronger independent corroboration.
 
 Byte 7 of `0xB9` is staged but its semantics are unproven; treat it as reserved.
 

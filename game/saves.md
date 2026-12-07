@@ -141,8 +141,10 @@ waypoint panel**. An empty name deletes by index through `0x479650`.
 So a waypoint is a checklist entry in the player's nav panel, not a map marker and
 not a teleport target.
 
-One caveat on the Y axis: the decompiler dropped the `fld` for it, so the
-float-source attribution is inferred rather than read directly.
+One caveat on the Y axis, now lifted: the decompiler dropped the `fld` for it, so an earlier pass
+could not attribute the float source directly. **Resolved by re-read:** the Y value is
+`fld dword ptr [edx+0x28]` on the nav record, then biased ±0.5 and converted with truncation —
+the source field is real, the instruction sequence is confirmed, and the attribution stands.
 
 There is **no health field** in the player save. The ushort at `0xCE1` with
 default `0x1000` is the only value that looks like a pool.
