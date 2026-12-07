@@ -907,9 +907,10 @@ classified by a travel counter against a limit, bit 3 = a companion-entry stamp,
 with the group chosen as `(face + 2) & 3`. Each group is cleared wholesale per
 call by `0x46E5E0` in the driver finaliser.
 
-- The `id → catalogue[id]` lookup. The id-to-name table in the section above is
-  inferred, not proven; the catalogue and the block id are assumed to be the
-  same number.
+- The `id → catalogue[id]` lookup. **RESOLVED** in the "Block ids and their names" section above:
+  the reader pair `FUN_004865B0`/`FUN_004FAF10` indexes the `0x34`-stride registry directly by block
+  id and reads its key at `slot*0x34 + 0x0E`, so the id-to-catalogue equation is refuted and four
+  of the six names differ from the catalogue slot of the same number.
 - Which noise field produces the per-cell layer weights, so the six material
   classes can be identified rather than guessed.
 

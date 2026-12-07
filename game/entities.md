@@ -260,7 +260,7 @@ writer sites were catalogued, all using the same idiom `if (+7 == 0) { … ; +7 
 | pot burst — scatters its two 7-byte serializer slots | `FUN_004B3E00` |
 | pomesor-zone / respawn-zone completion | `FUN_00479EA0`, `FUN_004BD190` |
 | zone-sweep orphan reap | `FUN_004FC7B0` |
-| four unresolved-region expiries | see findings |
+| four region expiries — **now named**: ArrowProjectile tick age 1200 (`0x402410`), Door consume (`0x4557E0`), DungeonManager killing a leashed Monster past 176² (`0x467060`), and Egg counter `+0x56` reaching 0 (`0x469AE0`) | fixed |
 
 **Players are never killed through `+7`.** Several typed-pointer `+7` "stores" in the
 dump are not this field at all — they resolve to fixture state-byte initialisations at
