@@ -148,8 +148,9 @@ tail with a silent skip path gated on `[conn+0x42E]`.
 ### The window constant, `0x51DA48`
 
 `add ecx, 0x4E20` became `add ecx, 0xEA60` — **20000 to 60000**. A bounded loop
-pushing 16-byte entries. The unit is inferred as milliseconds from magnitude alone and
-was not verified.
+pushing 16-byte entries. The unit is **milliseconds, now verified**: the value is compared
+against `GameEngine + 8`, an accumulator of `timeGetTime` deltas clamped to 1000 per call, and
+the fail path is the "took too long" `sendto` (`0x51DA48`).
 
 ### Forced flags
 

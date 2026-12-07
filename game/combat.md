@@ -243,7 +243,10 @@ interpreter. No other respawn mechanic was found.
 `0xAF`, `0xA9`, `0xB5` or `0xB7`. A search of those IDs plus their
 negated-byte forms found only struct-field offsets and socket code. Either the
 client uses a different ID scheme or those handlers were not exported by the
-decompiler. Client behaviour for the whole stat group is unverified.
+decompiler. **Client behaviour for the whole stat group is now verified**: all six handlers
+exist behind the client dispatcher's `0x526B24` index, `0xA2` writes HP at entity `+0x5C`
+(the client layout's `+4` shift of the server's `+0x58`), `0xB5` completes a quest, and `0xB7`
+opens dialogue.
 
 ## Quests
 

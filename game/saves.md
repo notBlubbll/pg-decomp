@@ -299,7 +299,7 @@ metadata block is:
 |---|---|---|
 | 0 | 4 | big-endian u32, the chunk constructor's flags or type argument |
 | 4 | 2 | big-endian u16, the chunk constructor's id or subtype |
-| 6 | 8 | **not read by the loader** — spare, probably an 8-byte creator or name field |
+| 6 | 8 | **not read by the loader** — four big-endian u16s from `chunk+0x1912`; the constructor is passed 0 and no consumer stores them, so they are neither a name nor a name-length field |
 | 14 | 4 | big-endian u32, the tile count |
 | 18 | tile count | tile bytes |
 
