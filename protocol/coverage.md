@@ -156,12 +156,26 @@ published name rather than a guess:
 
 Still genuinely open, and stated as such rather than guessed:
 
-- `0xBD`'s dispatch path, and the wider question it exposed, are now **resolved**: the client emits
-  exactly the documented client-to-server opcodes (four proved at machine-code level), and the server's
-  receive pump routes every opcode `>= 0x80` to sequence bookkeeping without dispatching it, in all
-  three shipped artifacts. Those handlers are unreachable code in these binaries. The wire format
-  specification stands; the stock server cannot serve as a behavioural reference for those opcodes, and
-  no response timing or reply set can be learned from it here.
+- `0xBD`'s dispatch path, and the wider question it exposed, are now **resolved twice over** — first
+  statically, then by live captures found on disk. Statically: the client emits exactly the
+  documented client-to-server opcodes (four proved at machine-code level), and the analysed
+  binaries' receive pump routes every opcode `>= 0x80` to sequence bookkeeping without an obvious
+  dispatch. Empirically: seventeen pre-existing MITM-proxy logs (July 2026 sessions, real client
+  against real dedicated-server instances through `.server\panproxy`) capture **live C→S traffic
+  for `0x85, 0x86, 0x87, 0x8E, 0x8F, 0x91–0x94, 0x97, 0x9C, 0x9D, 0x9F, 0xB1, 0xB8, 0xB9, 0xBD`**
+  with raw hex, and the S→C side answers with chunk continuations (`0x81` x3295 responding to the
+  `0x9C`/`0x9D` requests) and 108 block modifies (`0x8D`) — behaviour that requires `>= 0x80`
+  processing. One captured `0x9B` frame (`9bf50000a8360400`) confirms the layout, the
+  uninitialised pad byte and the seed band (276,136 ∈ 250000..590000) simultaneously. **The wire
+  formats for those opcodes are therefore capture-confirmed**, not merely documented. What remains
+  open is narrower: the static "no dispatch" reading versus empirical processing is a contradiction
+  that must be one of (a) a misread vcall in `FUN_0049F3A0` (the "drop" call may be the dispatch)
+  or (b) sessions served by a pre-07-27 server build no longer on disk; (a) is checkable
+  statically. Also newly learned: `0x87` carries a length-prefixed name string ("respawn" observed)
+  and `0xBD` is a connect-time probe sent alongside the first position packet, still unanswered.
+  Full inventory, samples and caveats: `research/.opencode-findings/capture-evidence.md`. Not seen
+  in any capture: `0x98, 0x99, 0xA0, 0xA1, 0xA4, 0xA7, 0xB0, 0xBC` — a coverage gap, not a
+  refutation.
 - Two validator/builder size mismatches are documented rather than explained: `0x9A` (validator 22,
   builder emits 21) and `0xA9` (validator 6, builder emits 5). Match the validator when sending —
   and the reason is now on record: the client's per-opcode size table is a fixed constant for these
