@@ -247,8 +247,38 @@ reader subtracts them, and the producer applies them with `add` immediates. A th
 `0x20` (half the 0..64 square), is applied to the position before the biases, so
 `v = x - 0x20` and `w = y - 0x20`. There are **four** faces, 0..3, at 90° steps, not six.
 
-Still unverified, stated as such: which device slot and stride the upload uses (the `+0x10C` /
-stride-`0x2C` attribution came from the earlier candidate note and was not read).
+The upload path is now resolved, and the inherited attribution survives: the device slot is
+**`RendererOpenGL` vtable `+0x10C`** and the vertex stride is **`0x2C` = 44 bytes**.
+
+The call site is `0x5B3B5E`, inside the terrain pipeline, and it is a plain indirect call through
+the slot:
+
+```
+0x5B3B5A  mov esi, dword ptr [eax]        ; the renderer object
+0x5B3B5E  mov edx, dword ptr [esi + 0x10c]  ; vtable slot +0x10C
+0x5B3B64  lea ecx, [edi + 0x10]           ; the vertex buffer
+0x5B3B6A  call edx                        ; submit
+```
+
+The renderer's vtable is `0x661E30` (identified by its `+4` slot being the shader loader
+`FUN_0052A500`), and its `+0x10C` slot holds `0x52CDD0` — a small correction to the inherited
+`0x52CC20`, which is a neighbouring function.
+
+The 44-byte stride is the sum of the documented fields and they add up exactly:
+
+| Field | Size |
+|---|---|
+| position, `float3` | 12 |
+| uv, `float2` | 8 |
+| normal, `float3` | 12 |
+| colour bytes (3 + 1 + 4) | 8 |
+| `textureID` | 1 |
+| `materialID` | 1 |
+| pad | 2 |
+| **total** | **44 = `0x2C`** |
+
+So the terrain upload is a 44-byte interleaved vertex: position, uv, normal, an 8-byte colour
+block, one texture id, one material id, two bytes of pad.
 
 `0x5A91B0` is no longer on that list, and **all three of its open parts are now closed** by a
 decoding pass that chased the consumer class through RTTI and into the GL renderer.
@@ -257,7 +287,9 @@ decoding pass that chased the consumer class through RTTI and into the GL render
 the Complete Object Locator at `vtable-4` (`COL 0x66F178`, signature 0, type descriptor
 `0x67EF00` → `.?AVRenderContext@@`). The observed slots are `+0x3C` → `0x4F2BD0` (a resample gate,
 not a bind), `+0x40` → `0x54EE70` (produce the sample position) and `+0x44` → `0x54EEA0` (store
-the four floats at `this+0x24..+0x30`). The object holding the context at `+8` is still unnamed.
+the four floats at `this+0x24..+0x30`). The object holding the context is now named: it is **`Entity`** — vtable `0x660C5C`, RTTI read
+straight from the COL at `vtable-4` (`0x66E5C4`, signature 0, type descriptor `0x67EE1C`) as
+`.?AVEntity@@`. The `RenderContext*` sits at `Entity+8`, filled through the `+0x3C` override.
 
 **The four channels are the shader attribute `colorLight`.** The GL renderer sends them with
 `glVertexAttrib4fARB` from `RendererOpenGL+0xA8` (`0x52BC30`, a four-float setter through a
