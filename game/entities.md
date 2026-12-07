@@ -456,6 +456,35 @@ itself still has no behaviour beyond physics, collision and net-commanded moves.
 | `+0x100` | `0x401C30` | **`return 0`** — the self-motion gate, disabled |
 | `+0x104` | `0x401C40` | neighbour/clearance query |
 
+### The shared `0x40xxxx` defaults
+
+The `0x40xxxx` functions that recur across `.rdata` are not a cluster of their
+own — they are the shared default getters every class table borrows. Five of
+them account for nearly everything:
+
+| Address | Body | Role |
+|---|---|---|
+| `0x401C30` | `xor al,al; ret` | return 0, no args |
+| `0x401C40` | `xor eax,eax; ret` | return 0 |
+| `0x401010` | `mov al,1; ret 4` | return 1, one arg |
+| `0x410B30` | `mov al,1; ret 0xc` | return 1, three args |
+| `0x40E8F0` | `mov eax,3; ret` | constant 3 |
+
+Fourteen of the fifteen pointer runs into `0x40xxxx` in server `.rdata` are the
+identical four-slot pattern `{0x401C30, 0x401C30, 0x401C30, 0x401C40}` — vacuous
+class tables whose first four slots are all "return 0" getters. So an apparent
+"support-cluster vtable" in this range is nothing of the kind: it is the default
+set, and any class whose table is nothing but those slots has no behaviour of
+its own in them.
+
+The one table that mixes the stubs with real functions is `0x526408` (12
+slots), installed by two constructors in the `0x40F380`/`0x40F6D0` range. Its
+`+0x00` slot is a construct/reset method that calls the ctor at `0x40F6D0`, its
+`+0x04` is a three-way switch on an argument rather than a getter, and its
+`+0x2C` is a constant getter returning `0x64` = 100 — plausibly this class's
+id, though the slot position differs from the entity classes documented above
+(where the type getter sits at `+0x04`), so that identification is provisional.
+
 ### Spawning
 
 `0x410A20` is the live-monster allocator. It is refused when
