@@ -167,11 +167,14 @@ Still genuinely open, and stated as such rather than guessed:
   `0x9C`/`0x9D` requests) and 108 block modifies (`0x8D`) — behaviour that requires `>= 0x80`
   processing. One captured `0x9B` frame (`9bf50000a8360400`) confirms the layout, the
   uninitialised pad byte and the seed band (276,136 ∈ 250000..590000) simultaneously. **The wire
-  formats for those opcodes are therefore capture-confirmed**, not merely documented. What remains
-  open is narrower: the static "no dispatch" reading versus empirical processing is a contradiction
-  that must be one of (a) a misread vcall in `FUN_0049F3A0` (the "drop" call may be the dispatch)
-  or (b) sessions served by a pre-07-27 server build no longer on disk; (a) is checkable
-  statically. Also newly learned: `0x87` carries a length-prefixed name string ("respawn" observed)
+  formats for those opcodes are therefore capture-confirmed**, not merely documented. The static
+  "no dispatch" reading is now **resolved**: inbound `>= 0x80` packets are queued by
+  `FUN_0049F3A0` via the ack routine `FUN_004A6C30` and re-injected **on the next tick** through
+  NetworkServer's secondary vtable slot 0 (`FUN_0049E0F0` = dispatch-vtable `0x529AC0 + 0x00`),
+  whose jump table at `0x49F260` reaches the real handlers; the vcall an earlier pass read as
+  "drop" at `[edx+0x17C]` is the overflow disconnect `FUN_004A4810`. All builds behave identically
+  because they all implement the same two-stage delivery — no production-build hypothesis needed.
+  See `server/handlers.md`'s corrected verdict and `research/.opencode-findings/dispatch-recheck.md`. Also newly learned: `0x87` carries a length-prefixed name string ("respawn" observed)
   and `0xBD` is a connect-time probe sent alongside the first position packet, still unanswered.
   Full inventory, samples and caveats: `research/.opencode-findings/capture-evidence.md`. Not seen
   in any capture: `0x98, 0x99, 0xA0, 0xA1, 0xA4, 0xA7, 0xB0, 0xBC` — a coverage gap, not a

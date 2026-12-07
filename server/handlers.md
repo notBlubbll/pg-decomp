@@ -796,18 +796,34 @@ proved at machine-code level on the unpatched twin:
 ```
 
 Together with the two facts above — the pump routes `>= 0x80` to window bookkeeping, and every
-shipped artifact shares that structure — the three legs of the argument are complete:
+shipped artifact shares that structure — the original argument ran:
 
 1. the client emits exactly the opcodes these docs describe;
 2. the server's receive pump hands those same opcodes to sequence tracking and acknowledgement
    only;
 3. no shipped artifact offers a second path.
 
-**So in these binaries the `>= 0x80` handlers are unreachable code.** A client playing against the
-shipped dedicated server is speaking a protocol the server does not act on — which is not a state a
-shipping product can be in, so at least one of these readings must be wrong about production rather
-than about this code: most plausibly these artifacts are not the build that served live play. That
-last step is inference, not evidence, and is labelled as such.
+**Leg 3 was wrong, and the whole "unreachable code" verdict with it.** A later decode pass plus the
+live-capture inventory (`research/.opencode-findings/capture-evidence.md`) resolved the
+contradiction: inbound `>= 0x80` packets **are** dispatched, one tick late. `FUN_0049F3A0` queues
+them through the ack routine `FUN_004A6C30`; the queued packets are then re-injected on the next
+tick through **NetworkServer's secondary vtable slot 0 — `FUN_0049E0F0`, the very function sitting
+at dispatch-vtable `0x529AC0 + 0x00`**, whose jump table at `0x49F260` reaches the real handlers
+(`0x85`, `0x86`, `0x8E`, `0x8F`, `0xB9` among them). What an earlier pass read as a "drop" vcall
+at `[edx+0x17C]` is in fact the **overflow disconnect** `FUN_004A4810` — fired when the queue
+overflows, not on every packet. The two-transfer reading was simply missing the second-stage
+consumer: the pump's job is window management, and delivery is the tick loop's job.
+
+Empirically corroborated: captured July-2026 sessions (real clients against these same server
+builds through `.server\panproxy`) show the server answering captured chunk requests with
+`0x81` continuations ×3295 and broadcasting 108 block modifies — behaviour impossible under an
+ack-only reading. No "different production build" hypothesis is needed: every artifact behaves
+identically because they all implement the same two-stage delivery.
+
+**So the `>= 0x80` handlers are reachable code in every shipped binary**, reached via
+ack-queue → next-tick re-injection. The response timing question this section once left open now
+has a shape: handlers run on the tick *after* arrival, which also explains why the reliable layer
+can ack immediately while processing lags by one tick.
 
 What this means for emulation, stated precisely:
 
