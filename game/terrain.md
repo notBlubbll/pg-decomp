@@ -470,6 +470,25 @@ written by exactly two functions — the ClientGUI constructor's zero-init and
 found no index read, no byte-offset read, no `strcmp` against any catalogue key,
 and no vtable-mediated accessor. It also has **no server-side mirror at all**:
 
+> **Update from a later pass — one candidate reader pair now exists and needs a
+> look.** `FUN_004865B0` (server) and `FUN_004FAF10` (client) are **identical
+> 2966 bytes** — the same function compiled twice — and a decoder reported that
+> they index a material registry by block id and resolve the key through
+> `strings.xml`. Two caveats before that overturns this section: the same
+> decoder's claimed registry offsets (`edi+0x34/0x138/0xA5C/0x57C/0xAC4/0x548`,
+> key at `+0xE`) were **not found** at the instruction sites checked for `dirt`
+> and `snow` — at `0x4830B5` the code copies string *contents* from `0x528768`
+> into a record at `edi+0x3450..0x345C`, and at `0x4836ED` the `snow` literal
+> feeds a record initialized at `edi+0x5B0` with `bl=7` via `0x493560`, which is
+> a record initializer (8 bytes of `{bl,dl}` pairs plus four dwords), not a
+> registry store. And the decoder's own snow row (`edi+0xAC4` = slot 53)
+> disagrees with its stated slot 52. What is verified: the six names exist as
+> server `.rdata` literals (dirt `0x528770`, volrock `0x5287F8`, snow
+> `0x528800`, silt `0x528854`), and the twin reader functions exist. Whether
+> `FUN_004865B0`/`FUN_004FAF10` touch *this* catalogue, the `0x34`-stride
+> registry, or something else entirely is the remaining question — it does not
+> change the table above until checked.
+
 - the byte offsets `0x6e0`/`0x6e4`/`0x6e8` — **zero matches in either dump**;
 - every `* 0x18` client hit is a mesh or light buffer (`+0x19c`,
   `+0x8e204/+0x91204`, `+0xd1a38/+0xd4a38`), never `+0x6E0`;
