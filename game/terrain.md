@@ -786,6 +786,16 @@ spawns and removes the named structures `campsite`, `stranger`, `raz`,
 `stonestruc`, `town` and `itemring1`. Those are quest-set stage objects, not a
 terrain world type. The world-type question is being re-checked separately.
 
+### The town registry's kind byte — now written
+
+The `town` structure's registry records carry a kind byte that had no
+structured writer in any dump. It has one: the **TownManager constructor
+`FUN_004E4CF0`** (4244 B) push_backs eight records with kind `0..7` and a null
+quest pointer, and the client twin is `FUN_0059F210`. No other writer exists —
+the byte is set at construction and never changed afterwards, so a coordinator
+building the same registry emits kinds `0..7` once, in order, at town-manager
+creation.
+
 ### Structure generation
 
 **The generator is `0x4D4B70` and the runtime factory is `FUN_0048D640`, 62 bytes — not the multi-type dispatch an earlier report described.**

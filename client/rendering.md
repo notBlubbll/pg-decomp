@@ -230,15 +230,26 @@ instead.
 Still unverified, stated as such: which device slot and stride the upload uses (the `+0x10C` /
 stride-`0x2C` attribution came from the earlier candidate note and was not read).
 
-`0x5A91B0` is no longer on that list, but three parts of it remain open. Which of its four 4-bit
-planes is which channel: four parallel planes blended bilinearly is the shape of a vertex colour,
-but it is equally the shape of four material weights, and nothing read names them — the object-side
-use is surface/ground state, so "surface attribute" is as far as the evidence goes. The precise
-out-slot mapping is also unsettled, because the four outputs are written through `in_ECX`,
-`in_EDX` and two stack pointers and the decompiler lost which register held which out-pointer; that
-four floats are produced and consumed is certain, which one lands in which consumer argument is
-not. And the class owning `vtable+0x40`/`+0x44` is unnamed — no RTTI was consulted. The full
-body-level decode is in `research/.opencode-findings/terrain-attribute-sampler.md`.
+`0x5A91B0` is no longer on that list, and **all three of its open parts are now closed** by a
+decoding pass that chased the consumer class through RTTI and into the GL renderer.
+
+**The class is `RenderContext`.** Its vtable is `0x662DB4` and the RTTI name reads directly from
+the Complete Object Locator at `vtable-4` (`COL 0x66F178`, signature 0, type descriptor
+`0x67EF00` → `.?AVRenderContext@@`). The observed slots are `+0x3C` → `0x4F2BD0` (a resample gate,
+not a bind), `+0x40` → `0x54EE70` (produce the sample position) and `+0x44` → `0x54EEA0` (store
+the four floats at `this+0x24..+0x30`). The object holding the context at `+8` is still unnamed.
+
+**The four channels are the shader attribute `colorLight`.** The GL renderer sends them with
+`glVertexAttrib4fARB` from `RendererOpenGL+0xA8` (`0x52BC30`, a four-float setter through a
+resolved GL function pointer at `[0x683a08]`), and the binary carries the four shader attribute
+names as literals: `colorBase`, `alphaBase`, **`colorLight`**, `boneWeight`. So the layer
+descriptor's four planar `0x400`-byte banks are `.xyzw` — light R, G, B in the first three planes
+and the sun/moon scale in the fourth — and the bilinear blend is exactly the vertex
+colour-and-light attribute the shaders consume. "Surface attribute" is thereby upgraded to a
+proven reading: it is light, not material weights.
+
+The full body-level decode is in `research/.opencode-findings/terrain-attribute-sampler.md`, and
+the consumer-side evidence in `research/.opencode-findings/scatter-class.md`.
 
 ## The function cluster
 
@@ -261,3 +272,18 @@ The server does not send geometry and does not need to. It sends tile blobs whos
 reconstructs columns by sorting and merging. A server that invents a height field,
 or that sends per-vertex coordinates, would be sending something the real
 protocol does not contain.
+
+## The renderer object, and what it loads
+
+The renderer is reached through `ClientGUI + 0x138` and it is a **`RendererOpenGL`**.
+Its `vtable +4` (`FUN_0052A500`) loads the shader programs from `shaders/*.vert`
+and `shaders/*.frag` — the binary carries `shaders/shadow.vert` and
+`shaders/shadow.frag` as literals — and two texture loaders, `FUN_0058EF70` then
+`FUN_0058F570`, fill two 512×512 atlases from `textures/<name>.tga` and
+`textures/alpha/<name>.tga`.
+
+For a replacement client those are the files the game expects to find on disk:
+a `shaders/` directory with `.vert`/`.frag` pairs, and `textures/` plus
+`textures/alpha/` holding 512×512 TGA atlases. The server ships none of them —
+they are client-side assets, so a replacement server does not need to provide
+them, but a replacement *client* cannot start without them.
