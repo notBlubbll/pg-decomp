@@ -41,7 +41,9 @@ NUL-padded on the right.
 
 Three conditions, all required:
 
-1. The sender is **unknown** — no in-use slot matches its address, which is the same
+1. The sender is **resolved**: `sendto` at `0x49E293`, on the listen socket at
+   `owner + 0x543C`, writing back to the `recvfrom` sockaddr of the query. It fires only after
+   the 64-slot in-use scan misses, which is the same
    fallback path the connect handler uses.
 2. `owner + 0x38 == 0` and `owner + 0x1440 == 0` — the server is neither starting nor
    shutting down.

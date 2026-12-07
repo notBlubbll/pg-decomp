@@ -220,5 +220,9 @@ name or animation fields; names ride in-body as fixed-width records. And the `0x
 shape is settled: entity id plus version plus a body of at most 8 bytes.
 
 One caveat that applies to all of it: every wire length here is inferred from the two
-binaries' validators, which agree with each other. No captured traffic was available to
-confirm any packet byte-for-byte.
+binaries' validators, which agree with each other, and from the builders' own size
+expressions — the client's per-opcode size table and the receive-pump gate both confirm them
+independently. No captured traffic was available to confirm any packet byte-for-byte. Two
+earlier lines in this file that said the builders "emit" a different length than the validator
+(`0x9A` 21 vs 22, `0xA9` 5 vs 6) are wrong: both builders match the size table exactly, so
+`0x9A` is 22 and `0xA9` is 6.

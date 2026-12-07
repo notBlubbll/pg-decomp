@@ -796,7 +796,11 @@ writes nothing, so the caller's prior buffer survives.
 
 **Name colour.** The three output bytes default to white `(0xFF, 0xFF, 0xFF)`. The
 modifier path rewrites two of them to `0xBF` — a tinted name for modified
-equipment. Channel order is not proven.
+equipment. Channel order is reported as R, G, B, from a decoder reading of the
+`HUDLabel +0x50/+0x51/+0x52` write into the `colorBase` attribute, but the byte-pattern
+evidence it offered for the colour triple is rejected — the cited `(0xBF, 0xFF, 0xBF)` bytes at
+client `0x4F6C38` are actually `mov edi, 0x00BFFFFF`, a 32-bit immediate containing that pattern.
+So the order stands as reported, not verified.
 
 ### Item lookups
 

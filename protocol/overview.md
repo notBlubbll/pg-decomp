@@ -105,9 +105,12 @@ unpatched clients has to answer **both** route sets.
 
 ### One gap
 
-The server binary carries the same host and route patch, but **no unpatched server was
-available to diff**, so its code patches are unknown. Everything documented here about
-the server comes from the patched binary.
+The server binary carries the same host and route patch, and **an unpatched server now exists
+to diff**: the original extracted from the shipped zip (MD5 `8a13934b…`) differs from the patched
+binary by 13 runs / 292 bytes, of which **five `.text` bytes are the whole code patch**; the rest
+is the host and route strings plus PE padding. So its code patches are known and small.
+Everything documented here about the server comes from the patched binary, and the UDP protocol
+is unaffected by the patch.
 
 ## Connection sequence
 
